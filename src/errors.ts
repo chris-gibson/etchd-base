@@ -8,18 +8,16 @@ export class EtchdError extends Error {
 }
 
 export class VersionConflictError extends EtchdError {
-  readonly type: string;
   readonly id: string;
   readonly expected: number | null;
   readonly actual: number | null;
 
-  constructor(type: string, id: string, expected: number | null, actual: number | null) {
+  constructor(id: string, expected: number | null, actual: number | null) {
     super(
       expected === null
-        ? `${type} ${id} already exists`
-        : `${type} ${id} is at version ${actual ?? 'none'}, not ${expected}`,
+        ? `Resource ${id} already exists`
+        : `Resource ${id} is at version ${actual ?? 'none'}, not ${expected}`,
     );
-    this.type = type;
     this.id = id;
     this.expected = expected;
     this.actual = actual;
@@ -28,12 +26,10 @@ export class VersionConflictError extends EtchdError {
 
 /** Thrown for a missing resource, a soft-deleted one, or one that belongs to another owner. */
 export class NotFoundError extends EtchdError {
-  readonly type: string;
   readonly id: string;
 
-  constructor(type: string, id: string) {
-    super(`${type} ${id} not found`);
-    this.type = type;
+  constructor(id: string) {
+    super(`Resource ${id} not found`);
     this.id = id;
   }
 }
@@ -48,12 +44,10 @@ export class ValidationError extends EtchdError {
 }
 
 export class IdempotencyKeyReuseError extends EtchdError {
-  readonly type: string;
   readonly key: string;
 
-  constructor(type: string, key: string) {
-    super(`Idempotency key ${key} was already used for a different ${type} request`);
-    this.type = type;
+  constructor(key: string) {
+    super(`Idempotency key ${key} was already used for a different request`);
     this.key = key;
   }
 }

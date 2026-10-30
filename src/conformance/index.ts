@@ -1,12 +1,5 @@
 import { canonicalJson } from '../canonical.ts';
-import type {
-  Commit,
-  CommitResult,
-  JournalEntry,
-  Store,
-  StoredResource,
-  UnclockedJournalEntry,
-} from '../types.ts';
+import type { Commit, CommitResult, JournalEntry, Store, StoredResource, UnclockedJournalEntry } from '../types.ts';
 
 export type ConformanceOptions = {
   /** Returns a store over an empty database. Called once per test. */
@@ -18,19 +11,13 @@ export type ConformanceOptions = {
   concurrentCommits?: number;
 };
 
-const TYPE = 'conformance';
-const OTHER_TYPE = 'conformance-other';
 const CREATED_AT = '2026-03-04T05:06:07.089Z';
+// Built from its code point so the file never contains the raw character, which editors flag.
+const LINE_SEPARATOR = String.fromCodePoint(0x2028);
 
 let commitSequence = 0;
 
-function resource(
-  id: string,
-  ownerId: string,
-  version = 1,
-  body: unknown = { version },
-  type = TYPE,
-): StoredResource {
+function resource(id: string, ownerId: string, version = 1, body: unknown = { version }): StoredResource {
   return {
     id,
     ownerId,
@@ -40,7 +27,6 @@ function resource(
     createdAt: CREATED_AT,
     updatedAt: new Date(Date.parse(CREATED_AT) + version * 1000).toISOString(),
     updatedBy: 'conformance-actor',
-    type,
     resource: body,
   };
 }
@@ -49,17 +35,17 @@ function entryFor(next: StoredResource, commitId = `commit-${++commitSequence}`)
   return { createdAt: next.updatedAt, resource: next, meta: { commitId, actor: 'conformance-actor' } };
 }
 
-function creating(...stored: StoredResource[]): Commit {
+function creating(...records: StoredResource[]): Commit {
   const commitId = `commit-${++commitSequence}`;
   return {
-    resources: stored.map((next) => ({ type: next.type, id: next.id, expectedVersion: null, next })),
-    entries: stored.map((next) => entryFor(next, commitId)),
+    resources: records.map((next) => ({ id: next.id, expectedVersion: null, next })),
+    entries: records.map((next) => entryFor(next, commitId)),
   };
 }
 
 function updating(current: StoredResource, next: StoredResource): Commit {
   return {
-    resources: [{ type: next.type, id: next.id, expectedVersion: current.version, next }],
+    resources: [{ id: next.id, expectedVersion: current.version, next }],
     entries: [entryFor(next)],
   };
 }
@@ -82,10 +68,10 @@ function committed(result: CommitResult, what: string): JournalEntry[] {
   return result.entries;
 }
 
-async function readAll(store: Store, type = TYPE): Promise<JournalEntry[]> {
+async function readAll(store: Store): Promise<JournalEntry[]> {
   const all: JournalEntry[] = [];
   for (let after = 0n; ; ) {
-    const batch = await store.readJournal(type, after, 100);
+    const batch = await store.readJournal(after, 100);
     if (batch.length === 0) return all;
     all.push(...batch);
     after = batch.at(-1)!.clock;
@@ -94,7 +80,9 @@ async function readAll(store: Store, type = TYPE): Promise<JournalEntry[]> {
 
 function increasing(clocks: bigint[], what: string): void {
   clocks.forEach((clock, i) => {
-    if (clock <= (i === 0 ? 0n : clocks[i - 1]!)) fail(`${what}: clocks ${clocks.join(', ')} do not strictly increase from 1 or more`);
+    if (clock <= (i === 0 ? 0n : clocks[i - 1]!)) {
+      fail(`${what}: clocks ${clocks.join(', ')} do not strictly increase from 1 or more`);
+    }
   });
 }
 
@@ -107,22 +95,26 @@ export function runStoreConformance(options: ConformanceOptions): void {
     it('starts empty', async () => {
       const store = await create();
       same(await store.maxClock(), 0n, 'maxClock of an empty store');
-      same(await store.readJournal(TYPE, 0n, 10), [], 'journal of an empty store');
-      same(await store.get(TYPE, 'missing'), null, 'get of a missing resource');
-      same(await store.getIdempotency(TYPE, 'missing'), null, 'getIdempotency of a missing key');
+      same(await store.readJournal(0n, 10), [], 'journal of an empty store');
+      same(await store.get('missing'), null, 'get of a missing resource');
+      same(await store.getIdempotency('missing'), null, 'getIdempotency of a missing key');
     });
 
     it('commits a create with its journal entry and idempotency record', async () => {
       const store = await create();
       const next = resource('one', 'owner-a');
-      const record = { key: 'key-1', type: TYPE, id: 'one', requestHash: 'hash-1' };
+      const record = { key: 'key-1', id: 'one', requestHash: 'hash-1' };
       const entries = committed(await store.commit({ ...creating(next), idempotency: record }), 'a create');
 
       same(entries.length, 1, 'entries returned');
-      same({ ...entries[0], clock: undefined }, { ...entryFor(next, entries[0]!.meta.commitId), clock: undefined }, 'returned entry');
-      same(await store.get(TYPE, 'one'), next, 'stored resource');
+      same(
+        { ...entries[0], clock: undefined },
+        { ...entryFor(next, entries[0]!.meta.commitId), clock: undefined },
+        'returned entry',
+      );
+      same(await store.get('one'), next, 'stored resource');
       same(await readAll(store), entries, 'journal');
-      same(await store.getIdempotency(TYPE, 'key-1'), record, 'idempotency record');
+      same(await store.getIdempotency('key-1'), record, 'idempotency record');
       same(await store.maxClock(), entries[0]!.clock, 'maxClock after one commit');
     });
 
@@ -133,18 +125,18 @@ export function runStoreConformance(options: ConformanceOptions): void {
 
       const result = await store.commit({
         resources: [
-          { type: TYPE, id: 'second', expectedVersion: null, next: resource('second', 'owner-a') },
-          { type: TYPE, id: 'first', expectedVersion: 7, next: resource('first', 'owner-a', 8) },
+          { id: 'second', expectedVersion: null, next: resource('second', 'owner-a') },
+          { id: 'first', expectedVersion: 7, next: resource('first', 'owner-a', 8) },
         ],
         entries: [entryFor(resource('second', 'owner-a')), entryFor(resource('first', 'owner-a', 8))],
-        idempotency: { key: 'atomic', type: TYPE, id: 'second', requestHash: 'h' },
+        idempotency: { key: 'atomic', id: 'second', requestHash: 'h' },
       });
 
-      same(result, { ok: false, conflict: { kind: 'version', type: TYPE, id: 'first', actual: 1 } }, 'conflict');
-      same(await store.get(TYPE, 'second'), null, 'resource from the rejected commit');
-      same(await store.get(TYPE, 'first'), first, 'resource the rejected commit tried to update');
+      same(result, { ok: false, conflict: { kind: 'version', id: 'first', actual: 1 } }, 'conflict');
+      same(await store.get('second'), null, 'resource from the rejected commit');
+      same(await store.get('first'), first, 'resource the rejected commit tried to update');
       same((await readAll(store)).length, 1, 'journal entries after the rejected commit');
-      same(await store.getIdempotency(TYPE, 'atomic'), null, 'idempotency record from the rejected commit');
+      same(await store.getIdempotency('atomic'), null, 'idempotency record from the rejected commit');
     });
 
     it('rejects a create on an existing id', async () => {
@@ -152,7 +144,7 @@ export function runStoreConformance(options: ConformanceOptions): void {
       committed(await store.commit(creating(resource('taken', 'owner-a'))), 'the seed');
       same(
         await store.commit(creating(resource('taken', 'owner-b'))),
-        { ok: false, conflict: { kind: 'version', type: TYPE, id: 'taken', actual: 1 } },
+        { ok: false, conflict: { kind: 'version', id: 'taken', actual: 1 } },
         'second create',
       );
     });
@@ -161,7 +153,7 @@ export function runStoreConformance(options: ConformanceOptions): void {
       const store = await create();
       same(
         await store.commit(updating(resource('ghost', 'owner-a'), resource('ghost', 'owner-a', 2))),
-        { ok: false, conflict: { kind: 'version', type: TYPE, id: 'ghost', actual: null } },
+        { ok: false, conflict: { kind: 'version', id: 'ghost', actual: null } },
         'update of a missing resource',
       );
       same((await readAll(store)).length, 0, 'journal entries');
@@ -169,39 +161,23 @@ export function runStoreConformance(options: ConformanceOptions): void {
 
     it('rejects a reused idempotency key and writes nothing', async () => {
       const store = await create();
-      const record = { key: 'once', type: TYPE, id: 'a', requestHash: 'h' };
+      const record = { key: 'once', id: 'a', requestHash: 'h' };
       committed(await store.commit({ ...creating(resource('a', 'owner-a')), idempotency: record }), 'the seed');
 
       const result = await store.commit({ ...creating(resource('b', 'owner-a')), idempotency: { ...record, id: 'b' } });
-      same(result, { ok: false, conflict: { kind: 'idempotency', type: TYPE, key: 'once' } }, 'conflict');
-      same(await store.get(TYPE, 'b'), null, 'resource from the rejected commit');
-      same(await store.getIdempotency(TYPE, 'once'), record, 'original idempotency record');
-    });
-
-    it('scopes idempotency keys by type', async () => {
-      const store = await create();
-      committed(
-        await store.commit({ ...creating(resource('a', 'owner-a')), idempotency: { key: 'k', type: TYPE, id: 'a', requestHash: 'h' } }),
-        'first type',
-      );
-      committed(
-        await store.commit({
-          ...creating(resource('a', 'owner-a', 1, {}, OTHER_TYPE)),
-          idempotency: { key: 'k', type: OTHER_TYPE, id: 'a', requestHash: 'h' },
-        }),
-        'same key and id under another type',
-      );
+      same(result, { ok: false, conflict: { kind: 'idempotency', key: 'once' } }, 'conflict');
+      same(await store.get('b'), null, 'resource from the rejected commit');
+      same(await store.getIdempotency('once'), record, 'original idempotency record');
     });
 
     it('applies several journal entries for one resource write, in order', async () => {
       const store = await create();
-      const v1 = resource('chain', 'owner-a');
-      committed(await store.commit(creating(v1)), 'the seed');
+      committed(await store.commit(creating(resource('chain', 'owner-a'))), 'the seed');
 
       const versions = [2, 3, 4].map((version) => resource('chain', 'owner-a', version, { version }));
       const entries = committed(
         await store.commit({
-          resources: [{ type: TYPE, id: 'chain', expectedVersion: 1, next: versions.at(-1)! }],
+          resources: [{ id: 'chain', expectedVersion: 1, next: versions.at(-1)! }],
           entries: versions.map((next) => entryFor(next, 'chained')),
         }),
         'a chained commit',
@@ -209,21 +185,20 @@ export function runStoreConformance(options: ConformanceOptions): void {
 
       increasing(entries.map((entry) => entry.clock), 'chained entries');
       same(entries.map((entry) => entry.resource.version), [2, 3, 4], 'versions in entry order');
-      same(await store.get(TYPE, 'chain'), versions.at(-1), 'stored resource');
+      same(await store.get('chain'), versions.at(-1), 'stored resource');
       same((await readAll(store)).slice(1), entries, 'journal');
     });
 
-    it('hands out increasing clocks across commits and keeps types apart', async () => {
+    it('hands out increasing clocks across commits', async () => {
       const store = await create();
       const clocks: bigint[] = [];
       for (const id of ['a', 'b', 'c']) {
         clocks.push(...committed(await store.commit(creating(resource(id, 'owner-a'))), id).map((entry) => entry.clock));
-        committed(await store.commit(creating(resource(id, 'owner-a', 1, {}, OTHER_TYPE))), `${id} of another type`);
       }
       increasing(clocks, 'clocks across commits');
-      same((await readAll(store)).map((entry) => entry.clock), clocks, 'journal of one type');
-      same((await store.readJournal(TYPE, clocks[0]!, 1)).map((entry) => entry.clock), [clocks[1]], 'a page after the first clock');
-      same(await store.maxClock(), (await readAll(store, OTHER_TYPE)).at(-1)!.clock, 'maxClock across types');
+      same((await readAll(store)).map((entry) => entry.clock), clocks, 'journal');
+      same((await store.readJournal(clocks[0]!, 1)).map((entry) => entry.clock), [clocks[1]], 'a page after the first clock');
+      same(await store.maxClock(), clocks.at(-1), 'maxClock');
     });
 
     it('never lets a polling reader skip an entry while commits run concurrently', async () => {
@@ -233,7 +208,7 @@ export function runStoreConformance(options: ConformanceOptions): void {
       const reader = (async () => {
         for (let after = 0n; ; ) {
           const finalPass = !writing;
-          const batch = await store.readJournal(TYPE, after, 50);
+          const batch = await store.readJournal(after, 50);
           for (const entry of batch) {
             if (entry.clock <= after) fail(`reader got clock ${entry.clock} after already reading ${after}`);
             seen.push(entry.clock);
@@ -275,19 +250,25 @@ export function runStoreConformance(options: ConformanceOptions): void {
     it('reads by id, by ids and by owner', async () => {
       const store = await create();
       const ids = ['b', 'a', 'é', 'B', 'z', 'gone'];
-      committed(await store.commit(creating(...ids.map((id) => resource(id, 'owner-a')), resource('other', 'owner-b'))), 'the seed');
+      committed(
+        await store.commit(creating(...ids.map((id) => resource(id, 'owner-a')), resource('other', 'owner-b'))),
+        'the seed',
+      );
       const gone = resource('gone', 'owner-a');
-      committed(await store.commit(updating(gone, { ...resource('gone', 'owner-a', 2), deleted: true, action: 'DELETED' })), 'a delete');
+      committed(
+        await store.commit(updating(gone, { ...resource('gone', 'owner-a', 2), deleted: true, action: 'DELETED' })),
+        'a delete',
+      );
 
-      same((await store.get(TYPE, 'gone'))?.deleted, true, 'get of a soft-deleted resource');
+      same((await store.get('gone'))?.deleted, true, 'get of a soft-deleted resource');
       same(
-        (await store.getMany(TYPE, ['a', 'missing', 'other'])).map((stored) => stored.id).sort(),
+        (await store.getMany(['a', 'missing', 'other'])).map((stored) => stored.id).sort(),
         ['a', 'other'],
         'getMany',
       );
 
       const ownerA = (page?: { after?: string; limit?: number }) =>
-        store.listByOwner(TYPE, 'owner-a', page).then((rows) => rows.map((stored) => stored.id));
+        store.listByOwner('owner-a', page).then((rows) => rows.map((stored) => stored.id));
       same(await ownerA(), ['B', 'a', 'b', 'z', 'é'], 'listByOwner in code point order, without deleted resources');
       same(await ownerA({ limit: 2 }), ['B', 'a'], 'listByOwner with a limit');
       same(await ownerA({ after: 'a', limit: 2 }), ['b', 'z'], 'listByOwner after an id');
@@ -296,14 +277,17 @@ export function runStoreConformance(options: ConformanceOptions): void {
       const z = resource('z', 'owner-a');
       committed(await store.commit(updating(z, resource('z', 'owner-b', 2))), 'an owner change');
       same(await ownerA(), ['B', 'a', 'b', 'é'], 'listByOwner of the previous owner');
-      same((await store.listByOwner(TYPE, 'owner-b')).map((stored) => stored.id), ['other', 'z'], 'listByOwner of the new owner');
-      same(await store.listByOwner(OTHER_TYPE, 'owner-a'), [], 'listByOwner of another type');
+      same(
+        (await store.listByOwner('owner-b')).map((stored) => stored.id),
+        ['other', 'z'],
+        'listByOwner of the new owner',
+      );
     });
 
     it('round-trips large and unusual resources unchanged', async () => {
       const store = await create();
       const body = {
-        text: 'héllo wörld 😀 日本語 \u2028 "quoted" \\ backslash \t tab',
+        text: `héllo wörld 😀 日本語 ${LINE_SEPARATOR} "quoted" \\ backslash \t tab`,
         large: 'x'.repeat(512 * 1024),
         nested: { list: [1, 2.5, -3, true, null, { key: 'value' }], empty: {}, emptyList: [] },
         numbers: { big: 1e21, small: -0.000123, max: Number.MAX_SAFE_INTEGER },
@@ -312,7 +296,7 @@ export function runStoreConformance(options: ConformanceOptions): void {
       const next = { ...resource('unusual', 'owner-ü'), impersonatedBy: 'support-agent', resource: body };
       const entries = committed(await store.commit(creating(next)), 'an unusual resource');
 
-      same(await store.get(TYPE, 'unusual'), next, 'stored resource');
+      same(await store.get('unusual'), next, 'stored resource');
       same((await readAll(store))[0], entries[0], 'journal entry');
     });
   });

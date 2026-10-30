@@ -29,7 +29,7 @@
     "test:all": "npm run build && npm test && npm test --workspaces"
   },
   "engines": {
-    "node": ">=20"
+    "node": ">=26"
   },
   "dependencies": {
     "@opentelemetry/api": "^1.10.0"

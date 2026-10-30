@@ -1,7 +1,6 @@
-import { readFileSync } from 'node:fs';
 import pg from 'pg';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, inject } from 'vitest';
-import { createJournalHandler, createNounService, defineResource, writeContext } from 'etchd-base';
+import { createJournalHandler, createNounService, defineResource, type NounService, writeContext } from 'etchd-base';
 import { fromPg } from '../src/client.ts';
 import { createPostgresStore } from '../src/store.ts';
 
@@ -9,25 +8,19 @@ type Profile = { identityId: string; email: string; name?: string };
 
 const connectionString = inject('databaseUrl');
 const pool = new pg.Pool({ connectionString, max: 5 });
-const profiles = createNounService({
-  store: createPostgresStore(fromPg(pool)),
-  resource: defineResource<Profile, 'EMAIL_UPDATED' | 'NAME_UPDATED'>({
-    type: 'profile',
-    ownerId: (p) => p.identityId,
-    actions: ['EMAIL_UPDATED', 'NAME_UPDATED'],
-  }),
+const profile = defineResource<Profile, 'EMAIL_UPDATED' | 'NAME_UPDATED'>({
+  ownerId: (p) => p.identityId,
+  actions: ['EMAIL_UPDATED', 'NAME_UPDATED'],
 });
+let profiles: NounService<Profile, 'EMAIL_UPDATED' | 'NAME_UPDATED'>;
 const as = <R>(actor: string, fn: () => R) => writeContext.run({ actor }, fn);
 
 beforeAll(async () => {
-  await pool.query('DROP TABLE IF EXISTS etchd_resources, etchd_journal, etchd_clock, etchd_idempotency');
-  await pool.query(readFileSync(new URL('../sql/schema.sql', import.meta.url), 'utf8'));
+  await pool.query('drop table if exists "Resources", "Journal"');
+  profiles = createNounService({ store: await createPostgresStore(fromPg(pool)), resource: profile });
 });
 
-beforeEach(async () => {
-  await pool.query('TRUNCATE etchd_resources, etchd_journal, etchd_idempotency');
-  await pool.query('UPDATE etchd_clock SET last_clock = 0');
-});
+beforeEach(() => pool.query('truncate "Resources", "Journal"'));
 
 afterAll(() => pool.end());
 
@@ -55,7 +48,7 @@ describe('a noun service on Postgres', () => {
     expect([email!.version, name!.version]).toEqual([2, 3]);
     expect(await profiles.get('alice', created.id)).toEqual(name);
 
-    const response = await createJournalHandler(profiles)(new Request('http://service.test/v1/profile/journal?clock=1'));
+    const response = await createJournalHandler(profiles)(new Request('http://service.test/v1/journal?clock=1'));
     const { entries } = (await response.json()) as { entries: Array<{ clock: string; resource: { action: string } }> };
     expect(entries.map((entry) => [entry.clock, entry.resource.action])).toEqual([
       ['2', 'EMAIL_UPDATED'],

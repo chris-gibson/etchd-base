@@ -29,7 +29,6 @@ describe('create', () => {
       updatedAt: FIXED_NOW.toISOString(),
       updatedBy: 'agent-7',
       impersonatedBy: 'admin-1',
-      type: 'profile',
       resource: alice,
     });
     expect(stored.id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
@@ -90,12 +89,12 @@ describe('idempotency', () => {
     let hidden = true;
     const racing: Store = {
       ...base.store,
-      async getIdempotency(type, key) {
+      async getIdempotency(key) {
         if (hidden) {
           hidden = false;
           return null;
         }
-        return base.store.getIdempotency(type, key);
+        return base.store.getIdempotency(key);
       },
     };
     const winner = await as('alice', () => base.profiles.create(alice, { idempotencyKey: 'race' }));

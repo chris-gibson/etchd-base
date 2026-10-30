@@ -20,8 +20,8 @@ function lateArrivingStore(): Store {
       visible.sort((a, b) => (a.clock < b.clock ? -1 : 1));
       return { ok: true, entries };
     },
-    async readJournal(type, afterClock, limit) {
-      return visible.filter((entry) => entry.resource.type === type && entry.clock > afterClock).slice(0, limit);
+    async readJournal(afterClock, limit) {
+      return visible.filter((entry) => entry.clock > afterClock).slice(0, limit);
     },
     async maxClock() {
       return clock;

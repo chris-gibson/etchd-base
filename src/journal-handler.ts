@@ -5,7 +5,6 @@ import type { JournalEntry } from './types.ts';
 export const JOURNAL_PROTOCOL_VERSION = 'v1';
 
 export type JournalSource = {
-  readonly definition: { readonly type: string };
   readJournal(afterClock: bigint, limit: number): Promise<JournalEntry[]>;
   maxClock(): Promise<bigint>;
 };
@@ -35,7 +34,7 @@ const json = (status: number, body: unknown, headers: Record<string, string> = {
 const DIGITS = /^\d+$/;
 
 /**
- * Serves GET <basePath>/maxClock and GET <basePath>/v1/<type>/journal?clock=<c>&limit=<n>,
+ * Serves GET <basePath>/maxClock and GET <basePath>/v1/journal?clock=<c>&limit=<n>,
  * where clock is exclusive and defaults to 0.
  */
 export function createJournalHandler(
@@ -45,9 +44,8 @@ export function createJournalHandler(
   const basePath = (options.basePath ?? '').replace(/\/+$/, '');
   const defaultLimit = options.defaultLimit ?? 100;
   const maxLimit = options.maxLimit ?? 1000;
-  const { type } = source.definition;
-  const journalPath = `${basePath}/${JOURNAL_PROTOCOL_VERSION}/${encodeURIComponent(type)}/journal`;
-  const journalPattern = new RegExp(`^${escapeRegExp(basePath)}/${JOURNAL_PROTOCOL_VERSION}/([^/]+)/journal$`);
+  const maxClockPath = `${basePath}/maxClock`;
+  const journalPath = `${basePath}/${JOURNAL_PROTOCOL_VERSION}/journal`;
 
   async function serveJournal(url: URL): Promise<Response> {
     const clockParam = url.searchParams.get('clock') ?? '0';
@@ -58,30 +56,25 @@ export function createJournalHandler(
     }
     const limit = Math.min(limitParam === null ? defaultLimit : Number(limitParam), maxLimit);
     const entries = await source.readJournal(BigInt(clockParam), limit);
-    instruments().journalEntriesServed.add(entries.length, { 'etchd.resource.type': type });
+    instruments().journalEntriesServed.add(entries.length);
     return json(200, { entries: entries.map(serializeJournalEntry) });
   }
 
   return (request) =>
-    inSpan('etchd.journal.request', { 'etchd.resource.type': type }, async (span) => {
+    inSpan('etchd.journal.request', {}, async (span) => {
       if (options.authorize !== undefined && !(await options.authorize(request))) {
         return json(401, { error: 'unauthorized' });
       }
       const url = new URL(request.url);
       const path = url.pathname;
-      const isMaxClock = path === `${basePath}/maxClock`;
-      const journalMatch = journalPattern.exec(path);
-      if (!isMaxClock && journalMatch === null) return json(404, { error: 'not found' });
-      if (journalMatch !== null && path !== journalPath) {
-        return json(404, { error: `unknown resource type ${decodeURIComponent(journalMatch[1]!)}` });
-      }
+      if (path !== maxClockPath && path !== journalPath) return json(404, { error: 'not found' });
       if (request.method !== 'GET' && request.method !== 'HEAD') {
         return json(405, { error: 'method not allowed' }, { allow: 'GET, HEAD' });
       }
       span.setAttribute('url.path', path);
 
       try {
-        if (isMaxClock) return json(200, { maxClock: (await source.maxClock()).toString() });
+        if (path === maxClockPath) return json(200, { maxClock: (await source.maxClock()).toString() });
         return await serveJournal(url);
       } catch (error) {
         span.recordException(error instanceof Error ? error : String(error));
@@ -89,8 +82,4 @@ export function createJournalHandler(
         return json(500, { error: 'journal unavailable' });
       }
     });
-}
-
-function escapeRegExp(text: string): string {
-  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }

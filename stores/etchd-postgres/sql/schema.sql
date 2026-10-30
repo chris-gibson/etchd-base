@@ -1,44 +1,31 @@
--- etchd-postgres schema. Safe to run again: every statement is IF NOT EXISTS or idempotent.
+-- etchd-postgres schema: one Resources table and one Journal table.
+-- Every statement is IF NOT EXISTS. After editing, run `npm run generate` to embed this file in the package.
 
-CREATE TABLE IF NOT EXISTS etchd_resources (
-  type            text        NOT NULL,
-  id              text        COLLATE "C" NOT NULL,  -- byte order, so listByOwner pages in code point order
-  owner_id        text        NOT NULL,
-  version         integer     NOT NULL,
-  deleted         boolean     NOT NULL DEFAULT false,
-  action          text        NOT NULL,
-  created_at      timestamptz NOT NULL,
-  updated_at      timestamptz NOT NULL,
-  updated_by      text        NOT NULL,
-  impersonated_by text,
-  resource        jsonb       NOT NULL,
-  PRIMARY KEY (type, id)
+create table if not exists "Resources" (
+	id text collate "C" not null, -- byte order, so listByOwner pages in the same order on every store
+	owner_id text not null,
+	version integer not null,
+	deleted boolean not null default false,
+	action text not null,
+	created_at timestamptz not null,
+	updated_at timestamptz not null,
+	updated_by text not null,
+	impersonated_by text null,
+	resource jsonb not null,
+	constraint "PK_Resources" primary key (id)
 );
-CREATE INDEX IF NOT EXISTS etchd_resources_owner
-  ON etchd_resources (type, owner_id, id) WHERE NOT deleted;
 
-CREATE TABLE IF NOT EXISTS etchd_journal (
-  clock       bigint      PRIMARY KEY,
-  type        text        NOT NULL,
-  created_at  timestamptz NOT NULL DEFAULT now(),
-  resource    jsonb       NOT NULL,  -- full StoredResource snapshot after the write
-  meta        jsonb       NOT NULL
-);
-CREATE INDEX IF NOT EXISTS etchd_journal_type
-  ON etchd_journal (type, clock);
+create index if not exists "IX_Resources_OwnerId" on "Resources" (owner_id, id) where not deleted;
 
--- A single row, locked as the last step of each commit to hand out clocks, so commit order is clock order
-CREATE TABLE IF NOT EXISTS etchd_clock (
-  only_row    boolean PRIMARY KEY DEFAULT true CHECK (only_row),
-  last_clock  bigint  NOT NULL DEFAULT 0
+create table if not exists "Journal" (
+	clock bigint not null, -- assigned by etchd in commit order, never by a sequence
+	created_at timestamptz not null,
+	resource jsonb not null, -- full snapshot of the resource after the write
+	meta jsonb not null,
+	idempotency_key text null, -- set on the entry a keyed create produced
+	request_hash text null,
+	constraint "PK_Journal" primary key (clock)
 );
-INSERT INTO etchd_clock DEFAULT VALUES ON CONFLICT DO NOTHING;
 
-CREATE TABLE IF NOT EXISTS etchd_idempotency (
-  type         text        NOT NULL,
-  key          text        NOT NULL,
-  id           text        NOT NULL,
-  request_hash text        NOT NULL,
-  created_at   timestamptz NOT NULL DEFAULT now(),
-  PRIMARY KEY (type, key)
-);
+create unique index if not exists "UX_Journal_IdempotencyKey" on "Journal" (idempotency_key)
+	where idempotency_key is not null;

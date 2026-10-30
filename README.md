@@ -8,7 +8,6 @@ endpoint ever writes a journal entry by hand, and other services read the journa
 import { createMemoryStore, createNounService, defineResource, writeContext } from 'etchd-base';
 
 const profile = defineResource<Profile>({
-  type: 'profile',
   ownerId: (p) => p.identityId,
   schema: ProfileSchema, // optional, any Standard Schema validator
   actions: ['EMAIL_UPDATED'],
@@ -48,11 +47,11 @@ mounts in any framework that can hand over a `Request`:
 | Endpoint | Returns |
 | --- | --- |
 | `GET /maxClock` | `{ "maxClock": "1042" }`: the largest clock a reader can safely read up to |
-| `GET /v1/<type>/journal?clock=<c>&limit=<n>` | `{ "entries": [...] }`: entries with a clock greater than `c`, oldest first |
+| `GET /v1/journal?clock=<c>&limit=<n>` | `{ "entries": [...] }`: entries with a clock greater than `c`, oldest first |
 
 - `clock` is exclusive and defaults to 0, so a reader passes the last clock it processed. Clocks are strings in JSON.
 - `limit` defaults to 100 (`defaultLimit`). A larger request is lowered to 1000 (`maxLimit`), not rejected.
-- Bad `clock` or `limit` answers 400, an unknown type or path 404, a method other than GET or HEAD 405,
+- Bad `clock` or `limit` answers 400, an unknown path 404, a method other than GET or HEAD 405,
   and `authorize` returning false 401. A store failure answers 500.
 - `basePath` mounts the endpoints under a prefix, such as `/internal`.
 
@@ -70,7 +69,7 @@ repo and this repo keeps only `etchd-base`.
 
 ## Development
 
-Requires Node 20+ (Bun works too) and Docker for the Postgres tests.
+Targets Node 26, the current LTS (Bun works too). The Postgres tests need Docker.
 
 ```sh
 npm install
@@ -80,7 +79,7 @@ npm run test:all    # build, then test every package
 
 The `etchd-postgres` tests start a throwaway Postgres 17 container, run against it and remove it, even
 when tests fail. Set `ETCHD_TEST_DATABASE_URL` to use an existing database instead; the tests drop and
-recreate the etchd tables in it.
+recreate the "Resources" and "Journal" tables in it.
 
 Imports name `.ts` files directly. `tsc` rewrites them to `.js` in `dist`, and Node and Bun can run the
 sources as they are.

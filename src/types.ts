@@ -11,7 +11,6 @@ export type ResourceMeta = {
 };
 
 export type StoredResource<T = unknown> = ResourceMeta & {
-  type: string;
   resource: T;
 };
 
@@ -32,7 +31,6 @@ export type JournalEntry<T = unknown> = {
 export type UnclockedJournalEntry<T = unknown> = Omit<JournalEntry<T>, 'clock'>;
 
 export type ResourceWrite = {
-  type: string;
   id: string;
   /** null means the resource must not exist yet. */
   expectedVersion: number | null;
@@ -42,7 +40,6 @@ export type ResourceWrite = {
 
 export type IdempotencyRecord = {
   key: string;
-  type: string;
   id: string;
   requestHash: string;
 };
@@ -58,14 +55,12 @@ export type Commit = {
 
 export type VersionConflict = {
   kind: 'version';
-  type: string;
   id: string;
   actual: number | null;
 };
 
 export type IdempotencyConflict = {
   kind: 'idempotency';
-  type: string;
   key: string;
 };
 
@@ -79,18 +74,18 @@ export type PageRequest = {
 };
 
 /**
- * A storage backend. Stores know nothing about the pattern's rules: the core
- * decides what to write, and a store checks preconditions, applies each commit
+ * A storage backend for one noun service. Stores know nothing about the pattern's rules:
+ * the core decides what to write, and a store checks preconditions, applies each commit
  * atomically and assigns clocks. Run the conformance suite to prove a store.
  */
 export interface Store {
   /** Includes soft-deleted resources; the core decides what callers may see. */
-  get(type: string, id: string): Promise<StoredResource | null>;
+  get(id: string): Promise<StoredResource | null>;
   /** Missing ids are left out. */
-  getMany(type: string, ids: readonly string[]): Promise<StoredResource[]>;
+  getMany(ids: readonly string[]): Promise<StoredResource[]>;
   /** Non-deleted resources of one owner, in code point order of id, starting after `page.after`. */
-  listByOwner(type: string, ownerId: string, page?: PageRequest): Promise<StoredResource[]>;
-  getIdempotency(type: string, key: string): Promise<IdempotencyRecord | null>;
+  listByOwner(ownerId: string, page?: PageRequest): Promise<StoredResource[]>;
+  getIdempotency(key: string): Promise<IdempotencyRecord | null>;
   /**
    * Applies every resource write, journal entry and the idempotency record, or none of them.
    * A failed precondition comes back as a conflict value; a commit over the store's own
@@ -98,7 +93,7 @@ export interface Store {
    */
   commit(commit: Commit): Promise<CommitResult>;
   /** Never returns an entry while an entry with a lower clock could still appear. */
-  readJournal(type: string, afterClock: bigint, limit: number): Promise<JournalEntry[]>;
+  readJournal(afterClock: bigint, limit: number): Promise<JournalEntry[]>;
   /** The largest clock inside the visible prefix, or 0n when the journal is empty. */
   maxClock(): Promise<bigint>;
 }

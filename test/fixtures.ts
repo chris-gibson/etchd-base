@@ -25,7 +25,6 @@ export const ProfileSchema: StandardSchemaV1<unknown, Profile> = {
 };
 
 export const profile = defineResource<Profile, 'EMAIL_UPDATED' | 'NAME_UPDATED'>({
-  type: 'profile',
   ownerId: (p) => p.identityId,
   schema: ProfileSchema,
   actions: ['EMAIL_UPDATED', 'NAME_UPDATED'],
@@ -42,7 +41,7 @@ export function as<R>(actor: string | WriteContext, fn: () => R): R {
 }
 
 export async function journalOf(store: Store) {
-  return store.readJournal('profile', 0n, 1000);
+  return store.readJournal(0n, 1000);
 }
 
 /** Wraps a store so a test can act between the core's read and its commit. */

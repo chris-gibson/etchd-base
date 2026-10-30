@@ -129,32 +129,30 @@ export function createNounService<T, A extends string>(
   options: NounServiceOptions<T, A>,
 ): NounService<T, A> {
   const { store, resource: definition } = options;
-  const { type } = definition;
   const now = options.now ?? (() => new Date());
   const maxRetries = options.maxRetries ?? 3;
   const declared = definition.actions ?? [];
   const createActions = new Set<string>([CREATED, ...declared]);
   const updateActions = new Set<string>([UPDATED, ...declared]);
-  const typeAttribute = { 'etchd.resource.type': type };
 
   async function fromStore<R>(operation: string, fn: () => Promise<R>): Promise<R> {
     try {
       return await fn();
     } catch (error) {
       if (error instanceof EtchdError) throw error;
-      throw new StoreError(`Store ${operation} failed for ${type}`, { cause: error });
+      throw new StoreError(`Store ${operation} failed`, { cause: error });
     }
   }
 
   function conflict(id: string, expected: number | null, actual: number | null) {
-    instruments().versionConflicts.add(1, typeAttribute);
-    return new VersionConflictError(type, id, expected, actual);
+    instruments().versionConflicts.add(1);
+    return new VersionConflictError(id, expected, actual);
   }
 
   function action(requested: string | undefined, allowed: Set<string>, fallback: string): string {
     if (requested === undefined) return fallback;
     if (!allowed.has(requested)) {
-      throw new TypeError(`Unknown action ${requested} for ${type}; declare it on the resource definition`);
+      throw new TypeError(`Unknown action ${requested}; declare it on the resource definition`);
     }
     return requested;
   }
@@ -166,15 +164,15 @@ export function createNounService<T, A extends string>(
     return result.value;
   }
 
-  const visibleTo = (stored: StoredResource<T> | undefined | null, ownerId: string) =>
+  const visibleTo = (stored: StoredResource | undefined | null, ownerId: string) =>
     stored != null && !stored.deleted && stored.ownerId === ownerId;
 
   async function replay(record: IdempotencyRecord, requestHash: string): Promise<StoredResource<T>> {
-    if (record.requestHash !== requestHash) throw new IdempotencyKeyReuseError(type, record.key);
-    instruments().idempotentReplays.add(1, typeAttribute);
-    const stored = (await fromStore('get', () => store.get(type, record.id))) as StoredResource<T> | null;
-    if (stored === null || stored.deleted) throw new NotFoundError(type, record.id);
-    return stored;
+    if (record.requestHash !== requestHash) throw new IdempotencyKeyReuseError(record.key);
+    instruments().idempotentReplays.add(1);
+    const stored = await fromStore('get', () => store.get(record.id));
+    if (stored === null || stored.deleted) throw new NotFoundError(record.id);
+    return stored as StoredResource<T>;
   }
 
   async function plan(
@@ -185,8 +183,8 @@ export function createNounService<T, A extends string>(
     const loaded =
       targets.length === 0
         ? []
-        : await inSpan('etchd.store.read', { ...typeAttribute, 'etchd.read.count': targets.length }, () =>
-            fromStore('getMany', () => store.getMany(type, targets)),
+        : await inSpan('etchd.store.read', { 'etchd.read.count': targets.length }, () =>
+            fromStore('getMany', () => store.getMany(targets)),
           );
     const current = new Map(loaded.map((stored) => [stored.id, stored as StoredResource<T>]));
     const working = new Map<string, StoredResource<T>>();
@@ -224,7 +222,7 @@ export function createNounService<T, A extends string>(
         const id = uuidv7(Date.parse(at));
         expected.set(id, null);
         if (op.idempotency !== undefined) {
-          idempotency = { key: op.idempotency.key, type, id, requestHash: op.idempotency.requestHash };
+          idempotency = { key: op.idempotency.key, id, requestHash: op.idempotency.requestHash };
         }
         write(
           {
@@ -235,7 +233,6 @@ export function createNounService<T, A extends string>(
             action: op.action,
             createdAt: at,
             ...stamp,
-            type,
             resource: body,
           },
           op.idempotency?.key,
@@ -244,7 +241,7 @@ export function createNounService<T, A extends string>(
       }
 
       const existing = working.get(op.id) ?? current.get(op.id);
-      if (existing === undefined || !visibleTo(existing, op.ownerId)) throw new NotFoundError(type, op.id);
+      if (existing === undefined || !visibleTo(existing, op.ownerId)) throw new NotFoundError(op.id);
       if (!op.retry && existing.version !== op.expectedVersion) {
         throw conflict(op.id, op.expectedVersion, existing.version);
       }
@@ -254,7 +251,6 @@ export function createNounService<T, A extends string>(
         version: existing.version + 1,
         createdAt: existing.createdAt,
         ...stamp,
-        type,
       };
 
       if (op.kind === 'delete') {
@@ -276,7 +272,7 @@ export function createNounService<T, A extends string>(
 
     const resources = [...expected]
       .filter(([id]) => working.has(id))
-      .map(([id, expectedVersion]) => ({ type, id, expectedVersion, next: structuredClone(working.get(id)!) }));
+      .map(([id, expectedVersion]) => ({ id, expectedVersion, next: structuredClone(working.get(id)!) }));
     return {
       commit: { resources, entries, ...(idempotency !== undefined && { idempotency }) },
       outcomes,
@@ -293,10 +289,10 @@ export function createNounService<T, A extends string>(
       const started = performance.now();
       const result = await inSpan(
         'etchd.commit',
-        { ...typeAttribute, 'etchd.commit.entries': commit.entries.length },
+        { 'etchd.commit.entries': commit.entries.length },
         () => fromStore('commit', () => store.commit(commit)),
       );
-      instruments().commitDuration.record(performance.now() - started, typeAttribute);
+      instruments().commitDuration.record(performance.now() - started);
 
       if (result.ok) {
         return outcomes.map((outcome) => {
@@ -307,7 +303,7 @@ export function createNounService<T, A extends string>(
 
       const { conflict: found } = result;
       if (found.kind === 'idempotency') {
-        const record = await fromStore('getIdempotency', () => store.getIdempotency(type, found.key));
+        const record = await fromStore('getIdempotency', () => store.getIdempotency(found.key));
         if (record === null) throw new StoreError(`Store reported idempotency key ${found.key} but has no record of it`);
         return [await replay(record, commit.idempotency!.requestHash)];
       }
@@ -321,7 +317,7 @@ export function createNounService<T, A extends string>(
         touching.length > 0 &&
         touching.every((op) => op.kind !== 'create' && op.retry);
       if (!retryable) throw conflict(found.id, sent?.expectedVersion ?? null, found.actual);
-      instruments().versionConflicts.add(1, typeAttribute);
+      instruments().versionConflicts.add(1);
     }
   }
 
@@ -357,7 +353,7 @@ export function createNounService<T, A extends string>(
 
       const key = options.idempotencyKey;
       const requestHash = await sha256Hex(canonicalJson(body));
-      const recorded = await fromStore('getIdempotency', () => store.getIdempotency(type, key));
+      const recorded = await fromStore('getIdempotency', () => store.getIdempotency(key));
       if (recorded !== null) return replay(recorded, requestHash);
       return (await run([{ ...op, idempotency: { key, requestHash } }], context))[0]!;
     },
@@ -371,8 +367,8 @@ export function createNounService<T, A extends string>(
     },
 
     async get(ownerId, id) {
-      const stored = (await fromStore('get', () => store.get(type, id))) as StoredResource<T> | null;
-      return visibleTo(stored, ownerId) ? stored : null;
+      const stored = await fromStore('get', () => store.get(id));
+      return stored !== null && visibleTo(stored, ownerId) ? (stored as StoredResource<T>) : null;
     },
 
     async listByOwner(ownerId, page = {}) {
@@ -380,12 +376,14 @@ export function createNounService<T, A extends string>(
       if (limit !== undefined && (!Number.isInteger(limit) || limit < 1)) {
         throw new RangeError(`limit must be a positive integer, got ${limit}`);
       }
-      const rows = (await fromStore('listByOwner', () =>
-        store.listByOwner(type, ownerId, {
-          ...(after !== undefined && { after }),
-          ...(limit !== undefined && { limit: limit + 1 }),
-        }),
-      )) as StoredResource<T>[];
+      const rows = (
+        await fromStore('listByOwner', () =>
+          store.listByOwner(ownerId, {
+            ...(after !== undefined && { after }),
+            ...(limit !== undefined && { limit: limit + 1 }),
+          }),
+        )
+      ) as StoredResource<T>[];
       if (limit === undefined || rows.length <= limit) return { items: rows, next: null };
       const items = rows.slice(0, limit);
       return { items, next: items.at(-1)!.id };
@@ -414,7 +412,7 @@ export function createNounService<T, A extends string>(
     },
 
     async readJournal(afterClock, limit) {
-      return (await fromStore('readJournal', () => store.readJournal(type, afterClock, limit))) as JournalEntry<T>[];
+      return (await fromStore('readJournal', () => store.readJournal(afterClock, limit))) as JournalEntry<T>[];
     },
 
     async maxClock() {
