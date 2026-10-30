@@ -1,2 +1,97 @@
 # etchd-base
 A typescript implementation of a journaled microservice framework
+
+Service code writes resources. Every write appends a journal entry in the same atomic commit, so no
+endpoint ever writes a journal entry by hand, and other services read the journal at their own pace.
+
+```ts
+import { createMemoryStore, createNounService, defineResource, writeContext } from 'etchd-base';
+
+const profile = defineResource<Profile>({
+  type: 'profile',
+  ownerId: (p) => p.identityId,
+  schema: ProfileSchema, // optional, any Standard Schema validator
+  actions: ['EMAIL_UPDATED'],
+});
+
+const profiles = createNounService({ store: createMemoryStore(), resource: profile });
+
+// once per request: who is writing
+app.use((req, res, next) => writeContext.run({ actor: req.user.id }, next));
+
+const created = await profiles.create(body, { idempotencyKey: req.header('Idempotency-Key') });
+await profiles.update(ownerId, created.id, {
+  expectedVersion: Number(req.header('If-Match')),
+  action: 'EMAIL_UPDATED',
+  mutate: (current) => ({ ...current, email: body.email }),
+});
+```
+
+Writes return the stored resource. Ids are always generated UUIDv7 GUIDs.
+
+| Error | When | Usual HTTP status |
+| --- | --- | --- |
+| `VersionConflictError` | The expected version is stale, or the resource changed since it was read | 409 |
+| `PreconditionRequiredError` | An update or delete has no usable expected version, such as a request without `If-Match` | 428 |
+| `NotFoundError` | The resource is missing, soft-deleted or belongs to another owner | 404 |
+| `ValidationError` | The resource fails its schema | 422 |
+| `IdempotencyKeyReuseError` | An idempotency key is reused with a different body | 422 |
+| `CommitTooLargeError` | The commit exceeds the store's limits; nothing was written | 413 |
+| `StoreError` | The store failed; nothing was committed | 500 or 503 |
+| `MissingWriteContextError` | A write ran outside `writeContext.run` | 500 |
+
+## Journal endpoints
+
+`createJournalHandler(profiles, options?)` serves the journal to readers over Fetch `Request`/`Response`, so it
+mounts in any framework that can hand over a `Request`:
+
+| Endpoint | Returns |
+| --- | --- |
+| `GET /maxClock` | `{ "maxClock": "1042" }`: the largest clock a reader can safely read up to |
+| `GET /v1/<type>/journal?clock=<c>&limit=<n>` | `{ "entries": [...] }`: entries with a clock greater than `c`, oldest first |
+
+- `clock` is exclusive and defaults to 0, so a reader passes the last clock it processed. Clocks are strings in JSON.
+- `limit` defaults to 100 (`defaultLimit`). A larger request is lowered to 1000 (`maxLimit`), not rejected.
+- Bad `clock` or `limit` answers 400, an unknown type or path 404, a method other than GET or HEAD 405,
+  and `authorize` returning false 401. A store failure answers 500.
+- `basePath` mounts the endpoints under a prefix, such as `/internal`.
+
+## Layout
+
+| Path | Package | Holds |
+| --- | --- | --- |
+| `.` | `etchd-base` | Types, the core, the memory store, the journal handler, and the conformance suite (`etchd-base/conformance`) |
+| `stores/etchd-postgres` | `etchd-postgres` | The Postgres store |
+| `stores/etchd-sqlite` | `etchd-sqlite` | The SQLite store (not built yet) |
+
+The store packages live in this repo only during early development, so a change to the store interface
+and the matching store fixes land together. Once the interface is final, each store moves to its own
+repo and this repo keeps only `etchd-base`.
+
+## Development
+
+Requires Node 20+ (Bun works too) and Docker for the Postgres tests.
+
+```sh
+npm install
+npm test            # etchd-base only
+npm run test:all    # build, then test every package
+```
+
+The `etchd-postgres` tests start a throwaway Postgres 17 container, run against it and remove it, even
+when tests fail. Set `ETCHD_TEST_DATABASE_URL` to use an existing database instead; the tests drop and
+recreate the etchd tables in it.
+
+Imports name `.ts` files directly. `tsc` rewrites them to `.js` in `dist`, and Node and Bun can run the
+sources as they are.
+
+## Writing a store
+
+Implement the `Store` interface and run the conformance suite against a real backend:
+
+```ts
+import { runStoreConformance } from 'etchd-base/conformance';
+import { describe, it } from 'vitest'; // or bun:test, node:test
+
+runStoreConformance({ name: 'my store', create: () => createMyStore(freshDatabase()), describe, it });
+```

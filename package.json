@@ -1,0 +1,42 @@
+{
+  "name": "etchd-base",
+  "version": "0.1.0",
+  "description": "Journaled resource store core: every resource write appends a journal entry in the same atomic commit",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "stores/*"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./conformance": {
+      "types": "./dist/conformance/index.d.ts",
+      "default": "./dist/conformance/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "build:all": "npm run build && npm run build --workspaces",
+    "typecheck:all": "npm run typecheck && npm run typecheck --workspaces",
+    "test:all": "npm run build && npm test && npm test --workspaces"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "@opentelemetry/api": "^1.10.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.6",
+    "typescript": "^7.0.2",
+    "vitest": "^5.0.5"
+  }
+}
