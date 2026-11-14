@@ -52,13 +52,13 @@ export class IdempotencyKeyReuseError extends EtchdError {
   }
 }
 
-/** An idempotency key that is neither absent nor a string of 1 to 255 characters. */
+/** An idempotency key that is neither absent nor a well-formed string of 1 to 255 characters with no NUL. */
 export class InvalidIdempotencyKeyError extends EtchdError {
   readonly received: unknown;
 
   constructor(received: unknown) {
     super(
-      `An idempotency key must be a string of 1 to 255 characters; got ${
+      `An idempotency key must be a well-formed string of 1 to 255 characters with no NUL; got ${
         typeof received === 'string' ? `${received.length} characters` : typeof received
       }`,
     );

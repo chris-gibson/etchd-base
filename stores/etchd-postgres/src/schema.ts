@@ -10,7 +10,7 @@ export const schemaStatements: readonly string[] = schemaSql
   .map((statement) => statement.trim())
   .filter((statement) => statement.split('\n').some((line) => line.trim() !== '' && !line.trim().startsWith('--')));
 
-/** Creates the tables unless all three already exist. */
+/** Checks first, so a normal startup takes no schema lock. */
 export async function createSchemaIfMissing(client: SqlClient): Promise<void> {
   const [row] = await client.query(
     `select to_regclass('"Resources"') is not null and to_regclass('"Journal"') is not null

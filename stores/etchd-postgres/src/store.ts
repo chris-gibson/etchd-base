@@ -110,13 +110,16 @@ async function applyResources(tx: SqlQueryable, commit: Commit): Promise<void> {
 async function recordIdempotency(tx: SqlQueryable, commit: Commit): Promise<void> {
   const keyed = commit.idempotency;
   if (keyed === undefined) return;
-  const entry = commit.entries.find((candidate) => candidate.resource.id === keyed.id) ?? commit.entries[0]!;
+  const entry = commit.entries.find((candidate) => candidate.resource.id === keyed.id);
+  if (entry === undefined) {
+    throw new StoreError(`Idempotency key ${keyed.key} names resource ${keyed.id}, which the commit does not write`);
+  }
   const inserted = await tx.query(
-    `insert into "IdempotentResources" (idempotency_key, resource_id, request_hash, created_at)
-     values ($1, $2, $3, $4)
+    `insert into "IdempotentResources" (idempotency_key, resource_id, owner_id, request_hash, created_at)
+     values ($1, $2, $3, $4, $5)
      on conflict (idempotency_key) do nothing
      returning 1`,
-    [keyed.key, keyed.id, keyed.requestHash, entry.createdAt],
+    [keyed.key, keyed.id, keyed.ownerId, keyed.requestHash, entry.createdAt],
   );
   if (inserted.length === 0) throw new Rejected({ kind: 'idempotency', key: keyed.key });
 }
@@ -187,10 +190,16 @@ export async function createPostgresStore(client: SqlClient, options: PostgresSt
 
     async getIdempotency(key) {
       const [row] = await client.query(
-        'select resource_id, request_hash from "IdempotentResources" where idempotency_key = $1',
+        'select resource_id, owner_id, request_hash from "IdempotentResources" where idempotency_key = $1',
         [key],
       );
-      return row === undefined ? null : { key, id: String(row.resource_id), requestHash: String(row.request_hash) };
+      if (row === undefined) return null;
+      return {
+        key,
+        id: String(row.resource_id),
+        ownerId: String(row.owner_id),
+        requestHash: String(row.request_hash),
+      };
     },
 
     async commit(commit): Promise<CommitResult> {

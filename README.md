@@ -35,7 +35,7 @@ Writes return the stored resource. Ids are always generated UUIDv7 GUIDs.
 | `NotFoundError` | The resource is missing, soft-deleted or belongs to another owner | 404 |
 | `ReplayedResourceGoneError` | A replayed idempotency key points at a resource that is now deleted or belongs to another owner; a `NotFoundError` | 404 |
 | `ValidationError` | The resource fails its schema | 422 |
-| `InvalidIdempotencyKeyError` | An idempotency key is not a string of 1 to 255 characters; `null` and `undefined` mean no key | 400 |
+| `InvalidIdempotencyKeyError` | An idempotency key is not a well-formed string of 1 to 255 characters with no NUL; `null` and `undefined` mean no key | 400 |
 | `IdempotencyKeyReuseError` | An idempotency key is reused with a different body or action | 422 |
 | `CommitTooLargeError` | The commit exceeds the store's limits; nothing was written | 413 |
 | `StoreError` | The store failed; the write may or may not have been committed | 500 or 503 |

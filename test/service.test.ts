@@ -10,6 +10,8 @@ import {
   ValidationError,
   VersionConflictError,
 } from '../src/errors.ts';
+import { defineResource } from '../src/resource.ts';
+import { createNounService } from '../src/service.ts';
 import type { Commit, Store } from '../src/types.ts';
 import { as, FIXED_NOW, intercepting, journalOf, setup } from './fixtures.ts';
 
@@ -119,9 +121,9 @@ describe('idempotency', () => {
     expect(journal.every((entry) => !('idempotencyKey' in entry.meta))).toBe(true);
   });
 
-  it('rejects an empty, overlong or non-string key and writes nothing', async () => {
+  it('rejects an empty, overlong, non-string or unstorable key and writes nothing', async () => {
     const { store, profiles } = setup();
-    for (const key of ['', 'k'.repeat(256), 42 as unknown as string]) {
+    for (const key of ['', 'k'.repeat(256), 42 as unknown as string, 'nul\0', 'lone\ud800']) {
       await expect(as('alice', () => profiles.create(alice, { idempotencyKey: key }))).rejects.toBeInstanceOf(
         InvalidIdempotencyKeyError,
       );
@@ -168,6 +170,17 @@ describe('idempotency', () => {
     await expect(as('alice', () => profiles.create(alice, { idempotencyKey: 'key-1' }))).rejects.toBeInstanceOf(
       ReplayedResourceGoneError,
     );
+  });
+
+  it('replays against the owner recorded with the key, not one derived again from the body', async () => {
+    const { store, profiles } = setup();
+    const first = await as('alice', () => profiles.create(alice, { idempotencyKey: 'key-1' }));
+
+    const redeployed = createNounService({
+      store,
+      resource: defineResource<typeof alice>({ ownerId: (p) => p.identityId.toUpperCase() }),
+    });
+    expect(await as('alice', () => redeployed.create(alice, { idempotencyKey: 'key-1' }))).toEqual(first);
   });
 
   it('reports a gone resource when the replay comes from a lost race', async () => {

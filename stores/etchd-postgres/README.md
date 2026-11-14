@@ -41,8 +41,8 @@ const store = await createPostgresStore(client, { createSchema: false });
   entries from `max(clock) + 1`. The next commit waits for that lock, which is released only when the
   transaction commits, so commit order is clock order and a reader never sees a clock before a lower
   one. Clocks have no gaps.
-- **Idempotency.** A keyed create inserts a row into `"IdempotentResources"` holding its key, the id it created
-  and its request fingerprint, in the same transaction as its resource and journal writes. The key is
+- **Idempotency.** A keyed create inserts a row into `"IdempotentResources"` holding its key, the id and owner
+  it created and its request fingerprint, in the same transaction as its resource and journal writes. The key is
   the primary key, so a second use inserts nothing and the commit is rejected and rolled back. The
   insert runs after the resource writes, so a commit that fails both checks reports the version conflict,
   and before the clock lock, so a commit waiting on a racing use of its key doesn't hold up other commits.

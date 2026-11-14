@@ -103,7 +103,7 @@ export function runStoreConformance(options: ConformanceOptions): void {
     it('commits a create with its journal entry and idempotency record', async () => {
       const store = await create();
       const next = resource('one', 'owner-a');
-      const record = { key: 'key-1', id: 'one', requestHash: 'hash-1' };
+      const record = { key: 'key-1', id: 'one', ownerId: 'owner-a', requestHash: 'hash-1' };
       const entries = committed(await store.commit({ ...creating(next), idempotency: record }), 'a create');
 
       same(entries.length, 1, 'entries returned');
@@ -129,7 +129,7 @@ export function runStoreConformance(options: ConformanceOptions): void {
           { id: 'first', expectedVersion: 7, next: resource('first', 'owner-a', 8) },
         ],
         entries: [entryFor(resource('second', 'owner-a')), entryFor(resource('first', 'owner-a', 8))],
-        idempotency: { key: 'atomic', id: 'second', requestHash: 'h' },
+        idempotency: { key: 'atomic', id: 'second', ownerId: 'owner-a', requestHash: 'h' },
       });
 
       same(result, { ok: false, conflict: { kind: 'version', id: 'first', actual: 1 } }, 'conflict');
@@ -161,7 +161,7 @@ export function runStoreConformance(options: ConformanceOptions): void {
 
     it('rejects a reused idempotency key and writes nothing', async () => {
       const store = await create();
-      const record = { key: 'once', id: 'a', requestHash: 'h' };
+      const record = { key: 'once', id: 'a', ownerId: 'owner-a', requestHash: 'h' };
       committed(await store.commit({ ...creating(resource('a', 'owner-a')), idempotency: record }), 'the seed');
 
       const result = await store.commit({ ...creating(resource('b', 'owner-a')), idempotency: { ...record, id: 'b' } });
