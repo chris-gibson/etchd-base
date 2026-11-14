@@ -2,10 +2,13 @@
 
 SQLite and libSQL stores for etchd-base. One store implementation runs on three drivers: Node's `node:sqlite`, Bun's `bun:sqlite`, and `@libsql/client` (a local file, a libSQL server or Turso). The package imports no driver; the service creates the connection and passes it through an adapter.
 
-| Entry point | Adapter | Default commit limit |
+`createSqliteStore(client)` is the one entry point; the adapter decides the driver.
+
+| Driver | Adapter | Commit size limit |
 | --- | --- | --- |
-| `createSqliteStore` | `fromNodeSqlite(db)` or `fromBunSqlite(db)` | None |
-| `createLibsqlStore` | `fromLibsql(client)` | 4,000,000 bytes |
+| `node:sqlite` | `fromNodeSqlite(db)` | None |
+| `bun:sqlite` | `fromBunSqlite(db)` | None |
+| `@libsql/client` | `fromLibsql(client)` | 4,000,000 bytes, set with `fromLibsql(client, { maxBatchBytes })` |
 
 ## Usage
 
@@ -35,11 +38,11 @@ libSQL, as a local file or a hosted database (only the client construction chang
 
 ```ts
 import { createClient } from '@libsql/client';
-import { createLibsqlStore, fromLibsql } from 'etchd-sqlite-libsql';
+import { createSqliteStore, fromLibsql } from 'etchd-sqlite-libsql';
 
 const client = createClient({ url: 'file:profiles.db' });
 // or createClient({ url: process.env.LIBSQL_URL!, authToken: process.env.LIBSQL_AUTH_TOKEN })
-const store = await createLibsqlStore(fromLibsql(client));
+const store = await createSqliteStore(fromLibsql(client));
 ```
 
 Pass `store` to `createNounService` from etchd-base. The service owns the connection, its settings and its lifecycle, and gives each local store a connection of its own. With several processes on one local file, WAL lets readers run beside a writer, and `busy_timeout` lets writers wait for the lock; when it expires SQLite throws a database-locked error, which the service reports as `StoreError`. Embedded libSQL replicas and edge runtimes have not been validated.
@@ -63,7 +66,7 @@ Clocks are numbered from `max(clock) + 1` inside the write transaction, so commi
 
 ## Commit size
 
-With `maxBatchBytes` set, a commit over it throws `CommitTooLargeError` before anything is sent. The size is the UTF-8 length of each statement's SQL and string arguments plus 8 bytes per other argument. `createLibsqlStore` defaults to 4,000,000 bytes, below the tested server's 5,000,000-byte value limit; lower it if your host or proxy needs it, and verify the deployment's limits before raising it. No commit is split. `createSqliteStore` sets no limit.
+When the adapter has a `maxBatchBytes`, a commit over it throws `CommitTooLargeError` before anything is sent. The size is the UTF-8 length of each statement's SQL and string arguments plus 8 bytes per other argument. `fromLibsql` defaults to 4,000,000 bytes, below the tested server's 5,000,000-byte value limit; lower it if your host or proxy needs it, and verify the deployment's limits before raising it. No commit is split. The local adapters set no limit.
 
 On the pinned Docker server, 10,000 statements and a 4 MiB value were accepted; a 5,000,000-byte value failed with `SQLITE_TOOBIG`. Server response limits also apply to reads (10 MB per response and 32 MB total by default).
 

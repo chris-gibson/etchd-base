@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fromLibsql } from '../../src/client.ts';
-import { createLibsqlStore } from '../../src/store.ts';
+import { createSqliteStore } from '../../src/store.ts';
 export function database() {
   const dir = mkdtempSync(join(tmpdir(), 'etchd-libsql-'));
   const driver = createClient({
@@ -28,7 +28,7 @@ export function database() {
     reset,
     async freshStore() {
       await reset();
-      return createLibsqlStore(client);
+      return createSqliteStore(client);
     },
     close() {
       driver.close();

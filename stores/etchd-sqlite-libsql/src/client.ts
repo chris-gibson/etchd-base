@@ -4,6 +4,8 @@ export interface BatchClient {
   query(statement: SqlStatement): Promise<Record<string, unknown>[]>;
   /** Runs every statement in one write transaction, or none. Rejects with BatchRejected on a constraint failure. */
   batch(statements: readonly SqlStatement[]): Promise<Record<string, unknown>[][]>;
+  /** The transport's request ceiling, so a commit too large to send fails before anything is sent. */
+  readonly maxBatchBytes?: number;
 }
 export class BatchRejected extends Error {
   readonly statementIndex: number;
@@ -73,8 +75,11 @@ export type LibsqlClientLike = {
   execute(statement: DriverStatement): Promise<{ rows: Record<string, unknown>[] }>;
   batch(statements: DriverStatement[], mode: 'write'): Promise<{ rows: Record<string, unknown>[] }[]>;
 };
-export function fromLibsql(client: LibsqlClientLike): BatchClient {
+// The tested libSQL server rejects values at 5,000,000 bytes; this leaves headroom for request overhead.
+const LIBSQL_MAX_BATCH_BYTES = 4_000_000;
+export function fromLibsql(client: LibsqlClientLike, options: { maxBatchBytes?: number } = {}): BatchClient {
   return {
+    maxBatchBytes: options.maxBatchBytes ?? LIBSQL_MAX_BATCH_BYTES,
     async query(statement) {
       return (await client.execute({ sql: statement.sql, args: [...statement.args] })).rows;
     },

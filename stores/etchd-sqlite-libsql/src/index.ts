@@ -8,5 +8,5 @@ export {
   type SqlStatement,
   type SqlValue,
 } from './client.ts';
-export { createSqliteStore, createLibsqlStore, type SqliteStoreOptions } from './store.ts';
+export { createSqliteStore, type SqliteStoreOptions } from './store.ts';
 export { schemaSql, schemaStatements, createSchemaIfMissing } from './schema.ts';

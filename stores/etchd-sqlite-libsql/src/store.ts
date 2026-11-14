@@ -44,20 +44,8 @@ function batchBytes(statements: readonly SqlStatement[]): number {
   }
   return bytes;
 }
-export type SqliteStoreOptions = {
-  createSchema?: boolean;
-  /** Commits over this many bytes throw CommitTooLargeError before anything is sent. */
-  maxBatchBytes?: number;
-};
-/** A store on a local SQLite connection: `fromNodeSqlite(db)` or `fromBunSqlite(db)`. No size limit by default. */
-export function createSqliteStore(client: BatchClient, options: SqliteStoreOptions = {}): Promise<Store> {
-  return createStore(client, options);
-}
-/** A store on libSQL through `fromLibsql(client)`: a local file, a libSQL server or Turso. */
-export function createLibsqlStore(client: BatchClient, options: SqliteStoreOptions = {}): Promise<Store> {
-  return createStore(client, { maxBatchBytes: 4_000_000, ...options });
-}
-async function createStore(client: BatchClient, options: SqliteStoreOptions): Promise<Store> {
+export type SqliteStoreOptions = { createSchema?: boolean };
+export async function createSqliteStore(client: BatchClient, options: SqliteStoreOptions = {}): Promise<Store> {
   if (options.createSchema !== false) await createSchemaIfMissing(client);
   const query = (sql: string, args: SqlStatement['args'] = []) => client.query({ sql, args });
   return {
@@ -146,8 +134,8 @@ async function createStore(client: BatchClient, options: SqliteStoreOptions): Pr
           sql: 'insert into "Journal" (clock, created_at, resource, meta) select coalesce(max(clock), 0) + 1, ?, ?, ? from "Journal" returning cast(clock as text) as clock',
           args: [e.createdAt, JSON.stringify(e.resource), JSON.stringify(e.meta)],
         });
-      if (options.maxBatchBytes !== undefined && batchBytes(statements) > options.maxBatchBytes) {
-        throw new CommitTooLargeError(`Commit exceeds the ${options.maxBatchBytes}-byte batch limit`);
+      if (client.maxBatchBytes !== undefined && batchBytes(statements) > client.maxBatchBytes) {
+        throw new CommitTooLargeError(`Commit exceeds the ${client.maxBatchBytes}-byte batch limit`);
       }
       for (let attempt = 1; ; attempt++) {
         try {

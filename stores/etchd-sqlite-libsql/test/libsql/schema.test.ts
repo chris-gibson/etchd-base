@@ -1,7 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { afterAll, describe, expect, it } from 'vitest';
 import { generatedModule } from '../../scripts/embed-sql.ts';
-import { createLibsqlStore } from '../../src/store.ts';
+import { createSqliteStore } from '../../src/store.ts';
+import { fromLibsql } from '../../src/client.ts';
 import { database } from './database.ts';
 import { CommitTooLargeError, type StoredResource } from 'etchd-base';
 const db = database();
@@ -11,7 +12,7 @@ describe('libSQL schema and batch behavior', () => {
     const store = await db.freshStore();
     await db.driver.execute(`insert into "Journal" values (1, 'now', '{}', '{}')`);
     await db.driver.execute('drop table "IdempotentResources"');
-    await createLibsqlStore(db.client);
+    await createSqliteStore(db.client);
     expect(await store.getIdempotency('missing')).toBeNull();
     expect(await store.maxClock()).toBe(1n);
     const { rows } = await db.driver.execute(`select name from sqlite_master where type='table'`);
@@ -20,17 +21,17 @@ describe('libSQL schema and batch behavior', () => {
   it('adds a missing owner index and sends no write when the schema is complete', async () => {
     await db.freshStore();
     await db.driver.execute('drop index "IX_Resources_OwnerId"');
-    await createLibsqlStore(db.client);
+    await createSqliteStore(db.client);
     const { rows } = await db.driver.execute(`select name from sqlite_master where name = 'IX_Resources_OwnerId'`);
     expect(rows).toHaveLength(1);
-    await createLibsqlStore({
+    await createSqliteStore({
       ...db.client,
       batch: () => Promise.reject(new Error('unexpected schema write')),
     });
   });
   it('leaves schema management to the caller', async () => {
     await db.reset();
-    const store = await createLibsqlStore(db.client, { createSchema: false });
+    const store = await createSqliteStore(db.client, { createSchema: false });
     await expect(store.maxClock()).rejects.toThrow();
   });
   it('embeds the checked in SQL exactly', () => {
@@ -75,15 +76,16 @@ describe('libSQL schema and batch behavior', () => {
   it('rejects oversized batches before sending any statement', async () => {
     await db.freshStore();
     let sent = false;
-    const store = await createLibsqlStore(
+    const store = await createSqliteStore(
       {
         ...db.client,
+        maxBatchBytes: 1,
         async batch(statements) {
           sent = true;
           return db.client.batch(statements);
         },
       },
-      { createSchema: false, maxBatchBytes: 1 },
+      { createSchema: false },
     );
     const resource: StoredResource = {
       id: 'large',
@@ -105,11 +107,16 @@ describe('libSQL schema and batch behavior', () => {
     expect(sent).toBe(false);
     expect(await store.maxClock()).toBe(0n);
   });
+  it('takes the size limit from the libSQL adapter', () => {
+    expect(fromLibsql(db.driver).maxBatchBytes).toBe(4_000_000);
+    expect(fromLibsql(db.driver, { maxBatchBytes: undefined }).maxBatchBytes).toBe(4_000_000);
+    expect(fromLibsql(db.driver, { maxBatchBytes: 1_000 }).maxBatchBytes).toBe(1_000);
+  });
   it('measures string arguments once, without JSON escaping', async () => {
     await db.freshStore();
     const resource = { ...sample('quotes'), resource: { fields: Array.from({ length: 2000 }, (_, i) => `"${i}"`) } };
     const size = JSON.stringify(resource).length;
-    const store = await createLibsqlStore(db.client, { createSchema: false, maxBatchBytes: 3 * size });
+    const store = await createSqliteStore({ ...db.client, maxBatchBytes: 3 * size }, { createSchema: false });
     const result = await store.commit({
       resources: [{ id: resource.id, expectedVersion: null, next: resource }],
       entries: [{ createdAt: 'now', resource, meta: { commitId: 'quotes' } }],
@@ -131,7 +138,7 @@ describe('libSQL schema and batch behavior', () => {
     await db.freshStore();
     const existing = sample('raced');
     let calls = 0;
-    const store = await createLibsqlStore(
+    const store = await createSqliteStore(
       {
         ...db.client,
         async batch(statements) {

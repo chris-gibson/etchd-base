@@ -1,7 +1,7 @@
 import { database } from './database.ts';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, inject } from 'vitest';
 import { createJournalHandler, createNounService, defineResource, type NounService, writeContext } from 'etchd-base';
-import { createLibsqlStore } from '../../src/store.ts';
+import { createSqliteStore } from '../../src/store.ts';
 
 type Profile = { identityId: string; email: string; name?: string };
 
@@ -16,7 +16,7 @@ const as = <R>(actor: string, fn: () => R) => writeContext.run({ actor }, fn);
 beforeAll(async () => {
   await db.reset();
   profiles = createNounService({
-    store: await createLibsqlStore(db.client),
+    store: await createSqliteStore(db.client),
     resource: profile,
   });
 });
@@ -62,7 +62,7 @@ describe('a noun service on libSQL', () => {
   });
 
   it('replays concurrent keyed creates and rolls back the losing write', async () => {
-    const store = await createLibsqlStore(db.client);
+    const store = await createSqliteStore(db.client);
     let lookups = 0;
     let release!: () => void;
     const bothLookedUp = new Promise<void>((resolve) => {
