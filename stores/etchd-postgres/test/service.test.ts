@@ -16,11 +16,11 @@ let profiles: NounService<Profile, 'EMAIL_UPDATED' | 'NAME_UPDATED'>;
 const as = <R>(actor: string, fn: () => R) => writeContext.run({ actor }, fn);
 
 beforeAll(async () => {
-  await pool.query('drop table if exists "Resources", "Journal"');
+  await pool.query('drop table if exists "Resources", "Journal", "IdempotentResources"');
   profiles = createNounService({ store: await createPostgresStore(fromPg(pool)), resource: profile });
 });
 
-beforeEach(() => pool.query('truncate "Resources", "Journal"'));
+beforeEach(() => pool.query('truncate "Resources", "Journal", "IdempotentResources"'));
 
 afterAll(() => pool.end());
 
@@ -54,5 +54,48 @@ describe('a noun service on Postgres', () => {
       ['2', 'EMAIL_UPDATED'],
       ['3', 'NAME_UPDATED'],
     ]);
+  });
+
+  it('replays concurrent keyed creates and rolls back the losing write', async () => {
+    const store = await createPostgresStore(fromPg(pool));
+    let lookups = 0;
+    let release!: () => void;
+    const bothLookedUp = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const racing = createNounService({
+      resource: profile,
+      store: {
+        ...store,
+        async getIdempotency(key) {
+          const record = await store.getIdempotency(key);
+          if (++lookups <= 2) {
+            expect(record).toBeNull();
+            if (lookups === 2) release();
+            await bothLookedUp;
+          }
+          return record;
+        },
+      },
+    });
+    const body = { identityId: 'alice', email: 'alice@example.com' };
+    const [first, second] = await as('alice', () =>
+      Promise.all([
+        racing.create(body, { idempotencyKey: 'signup-race' }),
+        racing.create(body, { idempotencyKey: 'signup-race' }),
+      ]),
+    );
+
+    expect(second).toEqual(first);
+    expect(lookups).toBe(3);
+    expect(await store.getIdempotency('signup-race')).toMatchObject({ id: first!.id, ownerId: 'alice' });
+    const { rows } = await pool.query(`
+      select
+        (select count(*)::int from "Resources") as resources,
+        (select count(*)::int from "Journal") as journal,
+        (select count(*)::int from "IdempotentResources") as keys
+    `);
+    expect(rows[0]).toEqual({ resources: 1, journal: 1, keys: 1 });
+    expect(await store.maxClock()).toBe(1n);
   });
 });

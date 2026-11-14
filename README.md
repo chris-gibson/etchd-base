@@ -33,10 +33,12 @@ Writes return the stored resource. Ids are always generated UUIDv7 GUIDs.
 | `VersionConflictError` | The expected version is stale, or the resource changed since it was read | 409 |
 | `PreconditionRequiredError` | An update or delete has no usable expected version, such as a request without `If-Match` | 428 |
 | `NotFoundError` | The resource is missing, soft-deleted or belongs to another owner | 404 |
+| `ReplayedResourceGoneError` | A replayed idempotency key points at a resource that is now deleted or belongs to another owner; a `NotFoundError` | 404 |
 | `ValidationError` | The resource fails its schema | 422 |
-| `IdempotencyKeyReuseError` | An idempotency key is reused with a different body | 422 |
+| `InvalidIdempotencyKeyError` | An idempotency key is not a well-formed string of 1 to 255 characters with no NUL; `null` and `undefined` mean no key | 400 |
+| `IdempotencyKeyReuseError` | An idempotency key is reused with a different body or action | 422 |
 | `CommitTooLargeError` | The commit exceeds the store's limits; nothing was written | 413 |
-| `StoreError` | The store failed; nothing was committed | 500 or 503 |
+| `StoreError` | The store failed; the write may or may not have been committed | 500 or 503 |
 | `MissingWriteContextError` | A write ran outside `writeContext.run` | 500 |
 
 ## Journal endpoints
@@ -79,7 +81,7 @@ npm run test:all    # build, then test every package
 
 The `etchd-postgres` tests start a throwaway Postgres 17 container, run against it and remove it, even
 when tests fail. Set `ETCHD_TEST_DATABASE_URL` to use an existing database instead; the tests drop and
-recreate the "Resources" and "Journal" tables in it.
+recreate the "Resources", "Journal" and "IdempotentResources" tables in it.
 
 Imports name `.ts` files directly. `tsc` rewrites them to `.js` in `dist`, and Node and Bun can run the
 sources as they are.

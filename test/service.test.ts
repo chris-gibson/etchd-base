@@ -2,12 +2,16 @@ import { describe, expect, it } from 'vitest';
 import { compareIds } from '../src/canonical.ts';
 import {
   IdempotencyKeyReuseError,
+  InvalidIdempotencyKeyError,
   MissingWriteContextError,
   NotFoundError,
   PreconditionRequiredError,
+  ReplayedResourceGoneError,
   ValidationError,
   VersionConflictError,
 } from '../src/errors.ts';
+import { defineResource } from '../src/resource.ts';
+import { createNounService } from '../src/service.ts';
 import type { Commit, Store } from '../src/types.ts';
 import { as, FIXED_NOW, intercepting, journalOf, setup } from './fixtures.ts';
 
@@ -104,6 +108,101 @@ describe('idempotency', () => {
     const loser = await as('alice', () => profiles.create(alice, { idempotencyKey: 'race' }));
     expect(loser).toEqual(winner);
     expect(await journalOf(base.store)).toHaveLength(1);
+  });
+
+  it('treats a null key as no key', async () => {
+    const { store, profiles } = setup();
+    const first = await as('alice', () => profiles.create(alice, { idempotencyKey: null }));
+    const second = await as('alice', () => profiles.create(alice, { idempotencyKey: null }));
+
+    expect(second.id).not.toBe(first.id);
+    const journal = await journalOf(store);
+    expect(journal).toHaveLength(2);
+    expect(journal.every((entry) => !('idempotencyKey' in entry.meta))).toBe(true);
+  });
+
+  it('rejects an empty, overlong, non-string or unstorable key and writes nothing', async () => {
+    const { store, profiles } = setup();
+    for (const key of ['', 'k'.repeat(256), 42 as unknown as string, 'nul\0', 'lone\ud800']) {
+      await expect(as('alice', () => profiles.create(alice, { idempotencyKey: key }))).rejects.toBeInstanceOf(
+        InvalidIdempotencyKeyError,
+      );
+    }
+    await as('alice', () => profiles.create(alice, { idempotencyKey: 'k'.repeat(255) }));
+    expect(await journalOf(store)).toHaveLength(1);
+  });
+
+  it('rejects a key reused with the same body and a different action', async () => {
+    const { profiles } = setup();
+    await as('alice', () => profiles.create(alice, { idempotencyKey: 'key-1' }));
+    await expect(
+      as('alice', () => profiles.create(alice, { idempotencyKey: 'key-1', action: 'EMAIL_UPDATED' })),
+    ).rejects.toBeInstanceOf(IdempotencyKeyReuseError);
+  });
+
+  it('replays a key sent with the default action named explicitly', async () => {
+    const { profiles } = setup();
+    const first = await as('alice', () => profiles.create(alice, { idempotencyKey: 'key-1' }));
+    const replayed = await as('alice', () =>
+      profiles.create(alice, { idempotencyKey: 'key-1', action: 'CREATED' as 'EMAIL_UPDATED' }),
+    );
+    expect(replayed).toEqual(first);
+  });
+
+  it('reports a replayed resource that was deleted as gone', async () => {
+    const { profiles } = setup();
+    const first = await as('alice', () => profiles.create(alice, { idempotencyKey: 'key-1' }));
+    await as('alice', () => profiles.delete('alice', first.id, { expectedVersion: 1 }));
+
+    const error = await as('alice', () => profiles.create(alice, { idempotencyKey: 'key-1' })).catch((e) => e);
+    expect(error).toBeInstanceOf(ReplayedResourceGoneError);
+    expect(error).toBeInstanceOf(NotFoundError);
+    expect(error.id).toBe(first.id);
+  });
+
+  it('reports a replayed resource that moved to another owner as gone', async () => {
+    const { profiles } = setup();
+    const first = await as('alice', () => profiles.create(alice, { idempotencyKey: 'key-1' }));
+    await as('support', () =>
+      profiles.update('alice', first.id, { expectedVersion: 1, mutate: (p) => ({ ...p, identityId: 'bob' }) }),
+    );
+
+    await expect(as('alice', () => profiles.create(alice, { idempotencyKey: 'key-1' }))).rejects.toBeInstanceOf(
+      ReplayedResourceGoneError,
+    );
+  });
+
+  it('replays against the owner recorded with the key, not one derived again from the body', async () => {
+    const { store, profiles } = setup();
+    const first = await as('alice', () => profiles.create(alice, { idempotencyKey: 'key-1' }));
+
+    const redeployed = createNounService({
+      store,
+      resource: defineResource<typeof alice>({ ownerId: (p) => p.identityId.toUpperCase() }),
+    });
+    expect(await as('alice', () => redeployed.create(alice, { idempotencyKey: 'key-1' }))).toEqual(first);
+  });
+
+  it('reports a gone resource when the replay comes from a lost race', async () => {
+    const base = setup();
+    const first = await as('alice', () => base.profiles.create(alice, { idempotencyKey: 'race' }));
+    await as('alice', () => base.profiles.delete('alice', first.id, { expectedVersion: 1 }));
+    let hidden = true;
+    const racing: Store = {
+      ...base.store,
+      async getIdempotency(key) {
+        if (hidden) {
+          hidden = false;
+          return null;
+        }
+        return base.store.getIdempotency(key);
+      },
+    };
+
+    const { profiles } = setup(racing);
+    await expect(as('alice', () => profiles.create(alice, { idempotencyKey: 'race' }))).rejects.toBeInstanceOf(
+      ReplayedResourceGoneError,
+    );
   });
 });
 

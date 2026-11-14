@@ -7,11 +7,12 @@ import { createPostgresStore } from '../src/store.ts';
 const pool = new pg.Pool({ connectionString: inject('databaseUrl'), max: 20 });
 const client = fromPg(pool);
 
-const dropTables = () => pool.query('drop table if exists "Resources", "Journal"');
+const dropTables = () => pool.query('drop table if exists "Resources", "Journal", "IdempotentResources"');
 const tablesExist = async () =>
   (
     await pool.query(
-      `select to_regclass('"Resources"') is not null and to_regclass('"Journal"') is not null as exists`,
+      `select to_regclass('"Resources"') is not null and to_regclass('"Journal"') is not null
+         and to_regclass('"IdempotentResources"') is not null as exists`,
     )
   ).rows[0].exists;
 
@@ -20,7 +21,7 @@ afterAll(() => pool.end());
 
 async function freshStore() {
   const store = await createPostgresStore(client);
-  await pool.query('truncate "Resources", "Journal"');
+  await pool.query('truncate "Resources", "Journal", "IdempotentResources"');
   return store;
 }
 
@@ -38,6 +39,17 @@ describe('postgres schema', () => {
     await dropTables();
     await Promise.all(Array.from({ length: 8 }, () => createPostgresStore(client)));
     expect(await tablesExist()).toBe(true);
+  });
+
+  it('creates the IdempotentResources table when only the other two exist', async () => {
+    await dropTables();
+    await createPostgresStore(client);
+    await pool.query('drop table "IdempotentResources"');
+    expect(await tablesExist()).toBe(false);
+
+    const store = await createPostgresStore(client);
+    expect(await tablesExist()).toBe(true);
+    expect(await store.getIdempotency('missing')).toBeNull();
   });
 
   it('leaves existing tables and their rows alone', async () => {

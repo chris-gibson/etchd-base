@@ -41,6 +41,8 @@ export type ResourceWrite = {
 export type IdempotencyRecord = {
   key: string;
   id: string;
+  /** The owner the create wrote, so a replay can tell when the resource has since changed hands. */
+  ownerId: string;
   requestHash: string;
 };
 

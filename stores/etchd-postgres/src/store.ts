@@ -104,6 +104,26 @@ async function applyResources(tx: SqlQueryable, commit: Commit): Promise<void> {
   }
 }
 
+// After the resource writes, so a commit that fails both checks reports the version conflict, as
+// the memory store does. Before the clock lock, so a commit waiting on another's use of the same
+// key holds up nobody else.
+async function recordIdempotency(tx: SqlQueryable, commit: Commit): Promise<void> {
+  const keyed = commit.idempotency;
+  if (keyed === undefined) return;
+  const entry = commit.entries.find((candidate) => candidate.resource.id === keyed.id);
+  if (entry === undefined) {
+    throw new StoreError(`Idempotency key ${keyed.key} names resource ${keyed.id}, which the commit does not write`);
+  }
+  const inserted = await tx.query(
+    `insert into "IdempotentResources" (idempotency_key, resource_id, owner_id, request_hash, created_at)
+     values ($1, $2, $3, $4, $5)
+     on conflict (idempotency_key) do nothing
+     returning 1`,
+    [keyed.key, keyed.id, keyed.ownerId, keyed.requestHash, entry.createdAt],
+  );
+  if (inserted.length === 0) throw new Rejected({ kind: 'idempotency', key: keyed.key });
+}
+
 /**
  * Taken last, so commits queue only for the journal insert and the commit itself. The lock is
  * held until commit, and the next commit reads max(clock) only after acquiring it, so commit
@@ -114,34 +134,22 @@ async function appendJournal(tx: SqlQueryable, commit: Commit): Promise<JournalE
   const [row] = await tx.query('select coalesce(max(clock), 0)::text as clock from "Journal"');
   const first = BigInt(String(row!.clock)) + 1n;
   const entries = commit.entries.map((entry, i) => ({ clock: first + BigInt(i), ...entry }));
-  const keyed = commit.idempotency;
 
   for (let start = 0; start < entries.length; start += JOURNAL_ROWS_PER_INSERT) {
     const chunk = entries.slice(start, start + JOURNAL_ROWS_PER_INSERT);
     const placeholders = chunk.map((_, i) => {
-      const p = i * 6;
-      return `($${p + 1}, $${p + 2}, $${p + 3}::jsonb, $${p + 4}::jsonb, $${p + 5}, $${p + 6})`;
+      const p = i * 4;
+      return `($${p + 1}, $${p + 2}, $${p + 3}::jsonb, $${p + 4}::jsonb)`;
     });
-    const inserted = await tx.query(
-      `insert into "Journal" (clock, created_at, resource, meta, idempotency_key, request_hash)
-       values ${placeholders.join(', ')}
-       on conflict (idempotency_key) where idempotency_key is not null do nothing
-       returning 1`,
-      chunk.flatMap((entry) => {
-        const recordsKey = keyed !== undefined && entry.resource.id === keyed.id && entry.resource.version === 1;
-        return [
-          entry.clock.toString(),
-          entry.createdAt,
-          JSON.stringify(entry.resource),
-          JSON.stringify(entry.meta),
-          recordsKey ? keyed.key : null,
-          recordsKey ? keyed.requestHash : null,
-        ];
-      }),
+    await tx.query(
+      `insert into "Journal" (clock, created_at, resource, meta) values ${placeholders.join(', ')}`,
+      chunk.flatMap((entry) => [
+        entry.clock.toString(),
+        entry.createdAt,
+        JSON.stringify(entry.resource),
+        JSON.stringify(entry.meta),
+      ]),
     );
-    if (inserted.length < chunk.length) {
-      throw new Rejected({ kind: 'idempotency', key: keyed!.key });
-    }
   }
   return entries;
 }
@@ -182,10 +190,16 @@ export async function createPostgresStore(client: SqlClient, options: PostgresSt
 
     async getIdempotency(key) {
       const [row] = await client.query(
-        `select resource->>'id' as id, request_hash from "Journal" where idempotency_key = $1`,
+        'select resource_id, owner_id, request_hash from "IdempotentResources" where idempotency_key = $1',
         [key],
       );
-      return row === undefined ? null : { key, id: String(row.id), requestHash: String(row.request_hash) };
+      if (row === undefined) return null;
+      return {
+        key,
+        id: String(row.resource_id),
+        ownerId: String(row.owner_id),
+        requestHash: String(row.request_hash),
+      };
     },
 
     async commit(commit): Promise<CommitResult> {
@@ -193,6 +207,7 @@ export async function createPostgresStore(client: SqlClient, options: PostgresSt
       try {
         const entries = await client.transaction(async (tx) => {
           await applyResources(tx, commit);
+          await recordIdempotency(tx, commit);
           return appendJournal(tx, commit);
         });
         return { ok: true, entries };

@@ -1,4 +1,3 @@
--- etchd-postgres schema: one Resources table and one Journal table.
 -- Every statement is IF NOT EXISTS. After editing, run `npm run generate` to embed this file in the package.
 
 create table if not exists "Resources" (
@@ -22,10 +21,14 @@ create table if not exists "Journal" (
 	created_at timestamptz not null,
 	resource jsonb not null, -- full snapshot of the resource after the write
 	meta jsonb not null,
-	idempotency_key text null, -- set on the entry a keyed create produced
-	request_hash text null,
 	constraint "PK_Journal" primary key (clock)
 );
 
-create unique index if not exists "UX_Journal_IdempotencyKey" on "Journal" (idempotency_key)
-	where idempotency_key is not null;
+create table if not exists "IdempotentResources" (
+	idempotency_key text not null, -- one row per keyed create, written in that create's transaction
+	resource_id text not null,
+	owner_id text not null, -- the owner the create wrote; a replay is refused once the resource has another
+	request_hash text not null,
+	created_at timestamptz not null,
+	constraint "PK_IdempotentResources" primary key (idempotency_key)
+);
