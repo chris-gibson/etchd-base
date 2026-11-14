@@ -3,9 +3,11 @@ import { type WriteContext, writeContext } from './context.ts';
 import {
   EtchdError,
   IdempotencyKeyReuseError,
+  InvalidIdempotencyKeyError,
   MissingWriteContextError,
   NotFoundError,
   PreconditionRequiredError,
+  ReplayedResourceGoneError,
   StoreError,
   ValidationError,
   VersionConflictError,
@@ -28,7 +30,8 @@ export const UPDATED = 'UPDATED';
 export const DELETED = 'DELETED';
 
 export type CreateOptions<A extends string> = {
-  idempotencyKey?: string;
+  /** null and undefined both mean no key, so a missing header can be passed straight through. */
+  idempotencyKey?: string | null;
   action?: A;
 };
 
@@ -103,6 +106,8 @@ type DeleteOp = {
   retry: boolean;
 };
 
+type KeyedCreateOp<T> = CreateOp<T> & { idempotency: { key: string; requestHash: string } };
+
 type Op<T> = CreateOp<T> | UpdateOp<T> | DeleteOp;
 
 type Outcome<T> = { entry: number } | { unchanged: StoredResource<T> };
@@ -116,6 +121,14 @@ function requireContext(): WriteContext {
   const context = writeContext.current();
   if (context === undefined) throw new MissingWriteContextError();
   return context;
+}
+
+function idempotencyKeyOf(received: unknown): string | undefined {
+  if (received === undefined || received === null) return undefined;
+  if (typeof received !== 'string' || received.length < 1 || received.length > 255) {
+    throw new InvalidIdempotencyKeyError(received);
+  }
+  return received;
 }
 
 // Number(undefined) and Number('') land here too, so a request without If-Match gets a 428.
@@ -167,11 +180,15 @@ export function createNounService<T, A extends string>(
   const visibleTo = (stored: StoredResource | undefined | null, ownerId: string) =>
     stored != null && !stored.deleted && stored.ownerId === ownerId;
 
-  async function replay(record: IdempotencyRecord, requestHash: string): Promise<StoredResource<T>> {
-    if (record.requestHash !== requestHash) throw new IdempotencyKeyReuseError(record.key);
+  // The owner comes from the validated body, as it did when the key was first used.
+  async function replay(record: IdempotencyRecord, op: KeyedCreateOp<T>): Promise<StoredResource<T>> {
+    if (record.requestHash !== op.idempotency.requestHash) throw new IdempotencyKeyReuseError(record.key);
     instruments().idempotentReplays.add(1);
     const stored = await fromStore('get', () => store.get(record.id));
-    if (stored === null || stored.deleted) throw new NotFoundError(record.id);
+    if (stored === null || stored.deleted) throw new ReplayedResourceGoneError(record.id);
+    if (stored.ownerId !== definition.ownerId(await validate(op.body))) {
+      throw new ReplayedResourceGoneError(record.id);
+    }
     return stored as StoredResource<T>;
   }
 
@@ -305,7 +322,8 @@ export function createNounService<T, A extends string>(
       if (found.kind === 'idempotency') {
         const record = await fromStore('getIdempotency', () => store.getIdempotency(found.key));
         if (record === null) throw new StoreError(`Store reported idempotency key ${found.key} but has no record of it`);
-        return [await replay(record, commit.idempotency!.requestHash)];
+        const keyed = ops.find((op): op is KeyedCreateOp<T> => op.kind === 'create' && op.idempotency !== undefined);
+        return [await replay(record, keyed!)];
       }
 
       const sent = commit.resources.find((write) => write.id === found.id);
@@ -349,13 +367,14 @@ export function createNounService<T, A extends string>(
     async create(body, options = {}) {
       const context = requireContext();
       const op = createOp(body, options);
-      if (options.idempotencyKey === undefined) return (await run([op], context))[0]!;
+      const key = idempotencyKeyOf(options.idempotencyKey);
+      if (key === undefined) return (await run([op], context))[0]!;
 
-      const key = options.idempotencyKey;
-      const requestHash = await sha256Hex(canonicalJson(body));
+      const requestHash = await sha256Hex(canonicalJson({ action: op.action, body }));
+      const keyed: KeyedCreateOp<T> = { ...op, idempotency: { key, requestHash } };
       const recorded = await fromStore('getIdempotency', () => store.getIdempotency(key));
-      if (recorded !== null) return replay(recorded, requestHash);
-      return (await run([{ ...op, idempotency: { key, requestHash } }], context))[0]!;
+      if (recorded !== null) return replay(recorded, keyed);
+      return (await run([keyed], context))[0]!;
     },
 
     async update(ownerId, id, options) {

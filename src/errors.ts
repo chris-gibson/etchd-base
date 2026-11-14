@@ -52,6 +52,23 @@ export class IdempotencyKeyReuseError extends EtchdError {
   }
 }
 
+/** An idempotency key that is neither absent nor a string of 1 to 255 characters. */
+export class InvalidIdempotencyKeyError extends EtchdError {
+  readonly received: unknown;
+
+  constructor(received: unknown) {
+    super(
+      `An idempotency key must be a string of 1 to 255 characters; got ${
+        typeof received === 'string' ? `${received.length} characters` : typeof received
+      }`,
+    );
+    this.received = received;
+  }
+}
+
+/** A replayed idempotency key points at a resource that is now deleted or belongs to another owner. */
+export class ReplayedResourceGoneError extends NotFoundError {}
+
 /** An update or delete arrived without a usable expected version, usually a request with no If-Match. */
 export class PreconditionRequiredError extends EtchdError {
   readonly received: unknown;
@@ -65,7 +82,7 @@ export class PreconditionRequiredError extends EtchdError {
 /** Thrown by a store when a commit exceeds the store's own limits. Nothing was written. */
 export class CommitTooLargeError extends EtchdError {}
 
-/** The store failed. Nothing was committed. */
+/** The store failed. A write may or may not have been committed, since a connection can drop during commit. */
 export class StoreError extends EtchdError {}
 
 /** A write ran outside writeContext.run, so there is no actor to record. */

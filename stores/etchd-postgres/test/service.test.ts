@@ -16,11 +16,11 @@ let profiles: NounService<Profile, 'EMAIL_UPDATED' | 'NAME_UPDATED'>;
 const as = <R>(actor: string, fn: () => R) => writeContext.run({ actor }, fn);
 
 beforeAll(async () => {
-  await pool.query('drop table if exists "Resources", "Journal"');
+  await pool.query('drop table if exists "Resources", "Journal", "IdempotentResources"');
   profiles = createNounService({ store: await createPostgresStore(fromPg(pool)), resource: profile });
 });
 
-beforeEach(() => pool.query('truncate "Resources", "Journal"'));
+beforeEach(() => pool.query('truncate "Resources", "Journal", "IdempotentResources"'));
 
 afterAll(() => pool.end());
 
