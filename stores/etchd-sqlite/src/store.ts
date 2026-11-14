@@ -6,7 +6,7 @@ import {
   StoreError,
 } from 'etchd-base';
 import type { SqliteClient } from './client.ts';
-import { createSchemaIfMissing } from './schema.ts';
+import { createSchemaIfMissing, rollback } from './schema.ts';
 type Row = Record<string, unknown>;
 const RESOURCE_COLUMNS =
   'id, owner_id, version, deleted, action, created_at, updated_at, updated_by, impersonated_by, resource';
@@ -105,7 +105,7 @@ export async function createSqliteStore(
                 );
           if (result.changes === 0) {
             const [row] = client.all('select version from "Resources" where id = ?', [id]);
-            client.run('rollback');
+            rollback(client);
             return {
               ok: false,
               conflict: { kind: 'version', id, actual: row === undefined ? null : Number(row.version) },
@@ -124,7 +124,7 @@ export async function createSqliteStore(
             [key.key, key.id, key.ownerId, key.requestHash, entry.createdAt],
           );
           if (result.changes === 0) {
-            client.run('rollback');
+            rollback(client);
             return { ok: false, conflict: { kind: 'idempotency', key: key.key } };
           }
         }
@@ -144,7 +144,7 @@ export async function createSqliteStore(
         client.run('commit');
         return { ok: true, entries };
       } catch (error) {
-        client.run('rollback');
+        rollback(client);
         throw error;
       }
     },

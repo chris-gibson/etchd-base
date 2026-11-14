@@ -28,6 +28,45 @@ describe('schema and connection behavior', () => {
       db.close();
     }
   });
+  it('adds a missing owner index to an existing database', async () => {
+    const db = new DatabaseSync(':memory:');
+    try {
+      const client = fromNodeSqlite(db);
+      await createSqliteStore(client);
+      client.run('drop index "IX_Resources_OwnerId"');
+      await createSqliteStore(client);
+      expect(client.all(`select name from sqlite_master where name = 'IX_Resources_OwnerId'`)).toHaveLength(1);
+    } finally {
+      db.close();
+    }
+  });
+  it('reports the real error when SQLite has already rolled the commit back', async () => {
+    const db = new DatabaseSync(':memory:');
+    try {
+      const store = await createSqliteStore(fromNodeSqlite(db));
+      db.exec('pragma max_page_count = 20');
+      const next = {
+        id: 'big',
+        ownerId: 'owner',
+        version: 1,
+        deleted: false,
+        action: 'CREATED',
+        createdAt: 'time',
+        updatedAt: 'time',
+        updatedBy: 'actor',
+        resource: { blob: 'x'.repeat(200_000) },
+      };
+      await expect(
+        store.commit({
+          resources: [{ id: 'big', expectedVersion: null, next }],
+          entries: [{ createdAt: 'time', resource: next, meta: { commitId: 'commit' } }],
+        }),
+      ).rejects.toThrow(/full/);
+      expect(await store.get('big')).toBeNull();
+    } finally {
+      db.close();
+    }
+  });
   it('leaves schema creation to migrations when disabled', async () => {
     const db = new DatabaseSync(':memory:');
     try {

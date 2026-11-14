@@ -17,6 +17,17 @@ describe('libSQL schema and batch behavior', () => {
     const { rows } = await db.driver.execute(`select name from sqlite_master where type='table'`);
     expect(rows.map((r) => r.name).sort()).toEqual(['CommitGuard', 'IdempotentResources', 'Journal', 'Resources']);
   });
+  it('adds a missing owner index and sends no write when the schema is complete', async () => {
+    await db.freshStore();
+    await db.driver.execute('drop index "IX_Resources_OwnerId"');
+    await createLibsqlStore(db.client);
+    const { rows } = await db.driver.execute(`select name from sqlite_master where name = 'IX_Resources_OwnerId'`);
+    expect(rows).toHaveLength(1);
+    await createLibsqlStore({
+      ...db.client,
+      batch: () => Promise.reject(new Error('unexpected schema write')),
+    });
+  });
   it('leaves schema management to the caller', async () => {
     await db.reset();
     const store = await createLibsqlStore(db.client, { createSchema: false });
@@ -94,4 +105,71 @@ describe('libSQL schema and batch behavior', () => {
     expect(sent).toBe(false);
     expect(await store.maxClock()).toBe(0n);
   });
+  it('measures string arguments once, without JSON escaping', async () => {
+    await db.freshStore();
+    const resource = { ...sample('quotes'), resource: { fields: Array.from({ length: 2000 }, (_, i) => `"${i}"`) } };
+    const size = JSON.stringify(resource).length;
+    const store = await createLibsqlStore(db.client, { createSchema: false, maxBatchBytes: 3 * size });
+    const result = await store.commit({
+      resources: [{ id: resource.id, expectedVersion: null, next: resource }],
+      entries: [{ createdAt: 'now', resource, meta: { commitId: 'quotes' } }],
+    });
+    expect(result.ok).toBe(true);
+  });
+  it('rethrows a constraint failure that is not a precondition', async () => {
+    const store = await db.freshStore();
+    const resource = { ...sample('bad'), version: 1.5 };
+    await expect(
+      store.commit({
+        resources: [{ id: resource.id, expectedVersion: null, next: resource }],
+        entries: [{ createdAt: 'now', resource, meta: { commitId: 'bad' } }],
+      }),
+    ).rejects.not.toHaveProperty('ok');
+    expect(await store.get('bad')).toBeNull();
+  });
+  it('sends the batch again when a concurrent write already satisfied the rejected precondition', async () => {
+    await db.freshStore();
+    const existing = sample('raced');
+    let calls = 0;
+    const store = await createLibsqlStore(
+      {
+        ...db.client,
+        async batch(statements) {
+          calls++;
+          try {
+            return await db.client.batch(statements);
+          } catch (error) {
+            if (calls === 1)
+              await db.driver.execute({
+                sql: `insert into "Resources" (id, owner_id, version, action, created_at, updated_at, updated_by, resource) values (?, 'owner', 1, 'CREATED', 'now', 'now', 'actor', '{}')`,
+                args: [existing.id],
+              });
+            throw error;
+          }
+        },
+      },
+      { createSchema: false },
+    );
+    const next = { ...existing, version: 2, action: 'UPDATED' };
+    const result = await store.commit({
+      resources: [{ id: existing.id, expectedVersion: 1, next }],
+      entries: [{ createdAt: 'now', resource: next, meta: { commitId: 'raced' } }],
+    });
+    expect(result.ok).toBe(true);
+    expect(calls).toBe(2);
+    expect((await store.get(existing.id))?.version).toBe(2);
+  });
 });
+function sample(id: string): StoredResource {
+  return {
+    id,
+    ownerId: 'owner',
+    version: 1,
+    deleted: false,
+    action: 'CREATED',
+    createdAt: 'now',
+    updatedAt: 'now',
+    updatedBy: 'actor',
+    resource: {},
+  };
+}
