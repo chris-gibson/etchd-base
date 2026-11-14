@@ -16,7 +16,11 @@ export class BatchRejected extends Error {
 }
 const SQLITE_CONSTRAINT = 19;
 type Statement = { all(...params: SqlValue[]): unknown[] };
-type LocalDatabase = { statement(sql: string): Statement; isConstraint(error: unknown): boolean };
+type LocalDatabase = {
+  statement(sql: string): Statement;
+  isConstraint(error: unknown): boolean;
+  inTransaction(): boolean;
+};
 // Local drivers are synchronous, so the whole batch runs with no await between begin and commit.
 function fromLocal(db: LocalDatabase): BatchClient {
   const all = (s: SqlStatement) => db.statement(s.sql).all(...s.args) as Record<string, unknown>[];
@@ -37,10 +41,14 @@ function fromLocal(db: LocalDatabase): BatchClient {
         all({ sql: 'commit', args: [] });
         return results;
       } catch (error) {
-        // SQLite rolls back by itself on errors such as SQLITE_FULL; a second rollback would hide the real error.
-        try {
-          all({ sql: 'rollback', args: [] });
-        } catch {}
+        // SQLite has already rolled back after errors such as SQLITE_FULL; rolling back again would hide the real error.
+        if (db.inTransaction()) {
+          try {
+            all({ sql: 'rollback', args: [] });
+          } catch (rollbackError) {
+            throw new AggregateError([error, rollbackError], 'Batch failed and its rollback failed too');
+          }
+        }
         throw error;
       }
     },
@@ -49,7 +57,9 @@ function fromLocal(db: LocalDatabase): BatchClient {
 const extendedCode = (error: unknown, field: 'errcode' | 'errno') =>
   typeof error === 'object' && error !== null && field in error ? Number(error[field as keyof typeof error]) : NaN;
 type NodeStatement = Statement & { setReadBigInts(enabled: boolean): void };
-export function fromNodeSqlite(db: { prepare(sql: string): NodeStatement }): BatchClient {
+export type NodeSqliteLike = { prepare(sql: string): NodeStatement; readonly isTransaction: boolean };
+export type BunSqliteLike = { query(sql: string): Statement; readonly inTransaction: boolean };
+export function fromNodeSqlite(db: NodeSqliteLike): BatchClient {
   const cache = new Map<string, NodeStatement>();
   return fromLocal({
     statement(sql) {
@@ -62,12 +72,14 @@ export function fromNodeSqlite(db: { prepare(sql: string): NodeStatement }): Bat
       return prepared;
     },
     isConstraint: (error) => (extendedCode(error, 'errcode') & 0xff) === SQLITE_CONSTRAINT,
+    inTransaction: () => db.isTransaction,
   });
 }
-export function fromBunSqlite(db: { query(sql: string): Statement }): BatchClient {
+export function fromBunSqlite(db: BunSqliteLike): BatchClient {
   return fromLocal({
     statement: (sql) => db.query(sql),
     isConstraint: (error) => (extendedCode(error, 'errno') & 0xff) === SQLITE_CONSTRAINT,
+    inTransaction: () => db.inTransaction,
   });
 }
 type DriverStatement = { sql: string; args: SqlValue[] };
@@ -77,7 +89,8 @@ export type LibsqlClientLike = {
 };
 // The tested libSQL server rejects values at 5,000,000 bytes; this leaves headroom for request overhead.
 const LIBSQL_MAX_BATCH_BYTES = 4_000_000;
-export function fromLibsql(client: LibsqlClientLike, options: { maxBatchBytes?: number } = {}): BatchClient {
+export type LibsqlOptions = { maxBatchBytes?: number };
+export function fromLibsql(client: LibsqlClientLike, options: LibsqlOptions = {}): BatchClient {
   return {
     maxBatchBytes: options.maxBatchBytes ?? LIBSQL_MAX_BATCH_BYTES,
     async query(statement) {

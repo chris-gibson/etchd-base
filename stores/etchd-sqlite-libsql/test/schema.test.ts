@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { describe, it, expect } from 'vitest';
 import { createSqliteStore, fromNodeSqlite, schemaSql } from '../src/index.ts';
 import { generatedModule } from '../scripts/embed-sql.ts';
+import { utf8Length } from '../src/store.ts';
 
 describe('schema and connection behavior', () => {
   it('creates missing tables, preserves existing rows and repairs a missing idempotency table', async () => {
@@ -59,6 +60,52 @@ describe('schema and connection behavior', () => {
     } finally {
       db.close();
     }
+  });
+  it('rethrows the SQLite error for a constraint failure that is not a conflict', async () => {
+    const db = new DatabaseSync(':memory:');
+    try {
+      const store = await createSqliteStore(fromNodeSqlite(db));
+      const next = {
+        id: 'bad',
+        ownerId: 'owner',
+        version: 1.5,
+        deleted: false,
+        action: 'CREATED',
+        createdAt: 'time',
+        updatedAt: 'time',
+        updatedBy: 'actor',
+        resource: {},
+      };
+      await expect(
+        store.commit({
+          resources: [{ id: 'bad', expectedVersion: null, next }],
+          entries: [{ createdAt: 'time', resource: next, meta: { commitId: 'commit' } }],
+        }),
+      ).rejects.toThrow(/cannot store REAL value in INTEGER column/);
+    } finally {
+      db.close();
+    }
+  });
+  it('reports a failed rollback instead of leaving the transaction open silently', async () => {
+    const statement = (fail?: string) => ({
+      all: () => {
+        if (fail) throw new Error(fail);
+        return [];
+      },
+      setReadBigInts: () => {},
+    });
+    const client = fromNodeSqlite({
+      isTransaction: true,
+      prepare: (sql) => statement(sql === 'rollback' ? 'rollback failed' : sql === 'boom' ? 'boom' : undefined),
+    });
+    const error = await client.batch([{ sql: 'boom', args: [] }]).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(AggregateError);
+    expect((error as AggregateError).errors.map((e: Error) => e.message)).toEqual(['boom', 'rollback failed']);
+  });
+  it('counts UTF-8 bytes exactly as TextEncoder does', () => {
+    const encoder = new TextEncoder();
+    for (const text of ['', 'ascii', 'é', '€', '😀', 'a😀b', '\ud800', '\udc00x', 'x\ud800', '"quoted"'])
+      expect(utf8Length(text)).toBe(encoder.encode(text).byteLength);
   });
   it('leaves schema creation to migrations when disabled', async () => {
     const db = new DatabaseSync(':memory:');

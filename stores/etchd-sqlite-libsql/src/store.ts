@@ -34,13 +34,29 @@ function entry(r: Row): JournalEntry {
 }
 type VersionGuard = { kind: 'version'; id: string; expected: number | null };
 const MAX_ATTEMPTS = 3;
-const utf8 = new TextEncoder();
 // Counts what goes on the wire once: SQL text, string args by UTF-8 length, other args as 8 bytes.
 function batchBytes(statements: readonly SqlStatement[]): number {
   let bytes = 0;
   for (const { sql, args } of statements) {
-    bytes += utf8.encode(sql).byteLength;
-    for (const arg of args) bytes += typeof arg === 'string' ? utf8.encode(arg).byteLength : 8;
+    bytes += utf8Length(sql);
+    for (const arg of args) bytes += typeof arg === 'string' ? utf8Length(arg) : 8;
+  }
+  return bytes;
+}
+/** Matches TextEncoder's output length without allocating a copy of the string. */
+export function utf8Length(text: string): number {
+  let bytes = 0;
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    if (code < 0x80) bytes += 1;
+    else if (code < 0x800) bytes += 2;
+    else if (code >= 0xd800 && code <= 0xdbff && i + 1 < text.length) {
+      const next = text.charCodeAt(i + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        bytes += 4;
+        i++;
+      } else bytes += 3;
+    } else bytes += 3;
   }
   return bytes;
 }
@@ -150,7 +166,7 @@ export async function createSqliteStore(client: BatchClient, options: SqliteStor
         } catch (error) {
           if (!(error instanceof BatchRejected)) throw error;
           const conflict = conflicts.get(error.statementIndex);
-          if (!conflict) throw error;
+          if (!conflict) throw error.cause ?? error;
           if (conflict.kind === 'idempotency') return { ok: false, conflict };
           // The version is read after the batch rolled back, so a concurrent writer may already have made
           // the precondition true. Nothing was applied, so sending the batch again is safe.

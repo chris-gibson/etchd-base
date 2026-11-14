@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { afterAll, describe, expect, it } from 'vitest';
 import { generatedModule } from '../../scripts/embed-sql.ts';
 import { createSqliteStore } from '../../src/store.ts';
-import { fromLibsql } from '../../src/client.ts';
+import { BatchRejected, fromLibsql } from '../../src/client.ts';
 import { database } from './database.ts';
 import { CommitTooLargeError, type StoredResource } from 'etchd-base';
 const db = database();
@@ -131,7 +131,13 @@ describe('libSQL schema and batch behavior', () => {
         resources: [{ id: resource.id, expectedVersion: null, next: resource }],
         entries: [{ createdAt: 'now', resource, meta: { commitId: 'bad' } }],
       }),
-    ).rejects.not.toHaveProperty('ok');
+    ).rejects.toThrow(/constraint|cannot store/i);
+    await expect(
+      store.commit({
+        resources: [{ id: resource.id, expectedVersion: null, next: resource }],
+        entries: [{ createdAt: 'now', resource, meta: { commitId: 'bad' } }],
+      }),
+    ).rejects.not.toBeInstanceOf(BatchRejected);
     expect(await store.get('bad')).toBeNull();
   });
   it('sends the batch again when a concurrent write already satisfied the rejected precondition', async () => {

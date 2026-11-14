@@ -51,7 +51,7 @@ Pass `store` to `createNounService` from etchd-base. The service owns the connec
 
 `sql/schema.sql` holds STRICT `Resources`, `Journal`, `IdempotentResources` and an always-empty `CommitGuard` table. Times and JSON are stored as text, deleted flags as integers, clocks as signed 64-bit integers read and bound as text so they stay exact above 2^53. Resource ids use binary collation, so pages come back in code point order. The schema is the same for every driver, so a file made through one can be opened through another.
 
-At startup the store checks for its tables and index with a read, and only when something is missing creates it in one write batch. A read-only libSQL token therefore works against an existing schema. Pass `{ createSchema: false }` when migrations own the schema. `schemaSql`, `schemaStatements` and `createSchemaIfMissing` are exported; regenerate the embedded copy with `npm run generate` or `bun run generate`.
+At startup the store checks for its tables and index with a read, and only when something is missing creates it in one write batch. A read-only libSQL token therefore works against an existing schema. Pass `{ createSchema: false }` when migrations own the schema. Migrations must create all four tables, including `CommitGuard`: every commit writes to it, so without it every write fails while reads still work. A database made from an earlier etchd-sqlite schema needs `CommitGuard` added. `schemaSql`, `schemaStatements` and `createSchemaIfMissing` are exported; regenerate the embedded copy with `npm run generate` or `bun run generate`.
 
 ## How a commit works
 
