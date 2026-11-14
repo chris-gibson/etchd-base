@@ -76,7 +76,7 @@ mounts in any framework that can hand over a `Request`:
 | --- | --- | --- |
 | `.` | `etchd-base` | Types, the core, the memory store, the journal handler, and the conformance suite (`etchd-base/conformance`) |
 | `stores/etchd-postgres` | `etchd-postgres` | The Postgres store |
-| `stores/etchd-sqlite` | `etchd-sqlite` | The SQLite and libSQL stores: `node:sqlite`, `bun:sqlite`, libSQL files, libSQL servers and Turso |
+| `stores/etchd-sqlite-libsql` | `etchd-sqlite-libsql` | The SQLite and libSQL stores: `node:sqlite`, `bun:sqlite`, libSQL files, libSQL servers and Turso |
 
 The store packages live in this repo only during early development, so a change to the store interface
 and the matching store fixes land together. Once the interface is final, each store moves to its own

@@ -1,4 +1,4 @@
-# etchd-sqlite
+# etchd-sqlite-libsql
 
 SQLite and libSQL stores for etchd-base. One store implementation runs on three drivers: Node's `node:sqlite`, Bun's `bun:sqlite`, and `@libsql/client` (a local file, a libSQL server or Turso). The package imports no driver; the service creates the connection and passes it through an adapter.
 
@@ -13,7 +13,7 @@ Node 26:
 
 ```ts
 import { DatabaseSync } from 'node:sqlite';
-import { createSqliteStore, fromNodeSqlite } from 'etchd-sqlite';
+import { createSqliteStore, fromNodeSqlite } from 'etchd-sqlite-libsql';
 
 const db = new DatabaseSync('profiles.db');
 db.exec('pragma journal_mode = WAL; pragma busy_timeout = 5000');
@@ -24,7 +24,7 @@ Bun:
 
 ```ts
 import { Database } from 'bun:sqlite';
-import { createSqliteStore, fromBunSqlite } from 'etchd-sqlite';
+import { createSqliteStore, fromBunSqlite } from 'etchd-sqlite-libsql';
 
 const db = new Database('profiles.db');
 db.exec('pragma journal_mode = WAL; pragma busy_timeout = 5000');
@@ -35,7 +35,7 @@ libSQL, as a local file or a hosted database (only the client construction chang
 
 ```ts
 import { createClient } from '@libsql/client';
-import { createLibsqlStore, fromLibsql } from 'etchd-sqlite';
+import { createLibsqlStore, fromLibsql } from 'etchd-sqlite-libsql';
 
 const client = createClient({ url: 'file:profiles.db' });
 // or createClient({ url: process.env.LIBSQL_URL!, authToken: process.env.LIBSQL_AUTH_TOKEN })
