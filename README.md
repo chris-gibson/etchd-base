@@ -28,7 +28,7 @@ await profiles.update(ownerId, created.id, {
 
 Writes return the stored resource. Ids are always generated UUIDv7 GUIDs.
 
-| Error | When | Usual HTTP status |
+| Error | When | `httpStatusOf` |
 | --- | --- | --- |
 | `VersionConflictError` | The expected version is stale, or the resource changed since it was read | 409 |
 | `PreconditionRequiredError` | An update or delete has no usable expected version, such as a request without `If-Match` | 428 |
@@ -38,8 +38,21 @@ Writes return the stored resource. Ids are always generated UUIDv7 GUIDs.
 | `InvalidIdempotencyKeyError` | An idempotency key is not a well-formed string of 1 to 255 characters with no NUL; `null` and `undefined` mean no key | 400 |
 | `IdempotencyKeyReuseError` | An idempotency key is reused with a different body or action | 422 |
 | `CommitTooLargeError` | The commit exceeds the store's limits; nothing was written | 413 |
-| `StoreError` | The store failed; the write may or may not have been committed | 500 or 503 |
+| `StoreError` | The store failed; the write may or may not have been committed | 503 |
 | `MissingWriteContextError` | A write ran outside `writeContext.run` | 500 |
+
+`httpStatusOf(error)` returns the status in the last column, and 500 for anything else, so an endpoint
+needs one catch:
+
+```ts
+try {
+  return Response.json(await profiles.create(body, { idempotencyKey }), { status: 201 });
+} catch (error) {
+  return Response.json({ error: error instanceof EtchdError ? error.message : 'internal error' }, {
+    status: httpStatusOf(error),
+  });
+}
+```
 
 ## Journal endpoints
 

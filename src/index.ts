@@ -3,6 +3,7 @@ export { type WriteContext, writeContext } from './context.ts';
 export {
   CommitTooLargeError,
   EtchdError,
+  httpStatusOf,
   IdempotencyKeyReuseError,
   InvalidIdempotencyKeyError,
   MissingWriteContextError,
