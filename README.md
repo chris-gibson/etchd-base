@@ -76,7 +76,8 @@ mounts in any framework that can hand over a `Request`:
 | --- | --- | --- |
 | `.` | `etchd-base` | Types, the core, the memory store, the journal handler, and the conformance suite (`etchd-base/conformance`) |
 | `stores/etchd-postgres` | `etchd-postgres` | The Postgres store |
-| `stores/etchd-sqlite` | `etchd-sqlite` | The SQLite store (not built yet) |
+| `stores/etchd-sqlite` | `etchd-sqlite` | The SQLite store for Node and Bun |
+| `stores/etchd-libsql` | `etchd-libsql` | The libSQL store for local files and HTTP servers |
 
 The store packages live in this repo only during early development, so a change to the store interface
 and the matching store fixes land together. Once the interface is final, each store moves to its own
@@ -84,7 +85,7 @@ repo and this repo keeps only `etchd-base`.
 
 ## Development
 
-Targets Node 26, the current LTS (Bun works too). The Postgres tests need Docker.
+Targets Node 26, the current LTS (Bun works too). The Postgres and libSQL server tests need Docker.
 
 ```sh
 npm install
