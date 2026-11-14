@@ -20,9 +20,8 @@ runStoreConformance({
 it('preserves clocks beyond safe integers on Bun', async () => {
   const db = new Database(':memory:');
   try {
-    const client = fromBunSqlite(db);
-    const store = await createSqliteStore(client);
-    client.run(`insert into "Journal" values (9007199254740993, 'time', '{}', '{}')`);
+    const store = await createSqliteStore(fromBunSqlite(db));
+    db.run(`insert into "Journal" values (9007199254740993, 'time', '{}', '{}')`);
     const resource = {
       id: 'a',
       ownerId: 'owner',

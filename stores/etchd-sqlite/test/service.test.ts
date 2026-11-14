@@ -7,8 +7,7 @@ import {
   type NounService,
   writeContext,
 } from 'etchd-base';
-import { fromNodeSqlite } from '../src/client.ts';
-import { createSqliteStore } from '../src/store.ts';
+import { createSqliteStore, fromNodeSqlite } from '../src/index.ts';
 
 type Profile = { identityId: string; email: string; name?: string };
 
@@ -25,11 +24,11 @@ beforeAll(async () => {
   profiles = createNounService({ store: await createSqliteStore(client), resource: profile });
 });
 beforeEach(() => {
-  for (const table of ['Resources', 'Journal', 'IdempotentResources']) client.run(`delete from "${table}"`);
+  for (const table of ['Resources', 'Journal', 'IdempotentResources']) db.exec(`delete from "${table}"`);
 });
 afterAll(() => db.close());
 
-describe('a noun service on SQLite', () => {
+describe('a noun service on node:sqlite', () => {
   it('creates, replays, updates with two actions and serves the journal', async () => {
     const body = { identityId: 'alice', email: 'alice@example.com' };
     const created = await as('alice', () => profiles.create(body, { idempotencyKey: 'signup-1' }));
@@ -98,12 +97,12 @@ describe('a noun service on SQLite', () => {
     expect(second).toEqual(first);
     expect(lookups).toBe(3);
     expect(await store.getIdempotency('signup-race')).toMatchObject({ id: first!.id, ownerId: 'alice' });
-    const rows = client.all(`
+    const rows = db.prepare(`
       select
         (select count(*) from "Resources") as resources,
         (select count(*) from "Journal") as journal,
         (select count(*) from "IdempotentResources") as keys
-    `);
+    `).all();
     expect(JSON.parse(JSON.stringify(rows[0], (_k, v) => (typeof v === 'bigint' ? Number(v) : v)))).toEqual({
       resources: 1,
       journal: 1,

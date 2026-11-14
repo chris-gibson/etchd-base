@@ -1,7 +1,7 @@
 import { database } from './database.ts';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, inject } from 'vitest';
 import { createJournalHandler, createNounService, defineResource, type NounService, writeContext } from 'etchd-base';
-import { createLibsqlStore } from '../src/store.ts';
+import { createLibsqlStore } from '../../src/store.ts';
 
 type Profile = { identityId: string; email: string; name?: string };
 

@@ -13,17 +13,10 @@ describe('schema and connection behavior', () => {
       const client = fromNodeSqlite(db);
       const store = await createSqliteStore(client);
       expect(await store.maxClock()).toBe(0n);
-      client.run(`insert into "Journal" values (1, 'time', '{}', '{}')`);
-      client.run('drop table "IdempotentResources"');
+      db.exec(`insert into "Journal" values (1, 'time', '{}', '{}'); drop table "IdempotentResources"`);
       expect(await (await createSqliteStore(client)).maxClock()).toBe(1n);
       expect(await store.getIdempotency('missing')).toBeNull();
-      const checking = {
-        ...client,
-        run: () => {
-          throw new Error('unexpected schema write');
-        },
-      };
-      await createSqliteStore(checking);
+      await createSqliteStore({ ...client, batch: () => Promise.reject(new Error('unexpected schema write')) });
     } finally {
       db.close();
     }
@@ -33,9 +26,9 @@ describe('schema and connection behavior', () => {
     try {
       const client = fromNodeSqlite(db);
       await createSqliteStore(client);
-      client.run('drop index "IX_Resources_OwnerId"');
+      db.exec('drop index "IX_Resources_OwnerId"');
       await createSqliteStore(client);
-      expect(client.all(`select name from sqlite_master where name = 'IX_Resources_OwnerId'`)).toHaveLength(1);
+      expect(db.prepare(`select name from sqlite_master where name = 'IX_Resources_OwnerId'`).all()).toHaveLength(1);
     } finally {
       db.close();
     }
@@ -130,9 +123,8 @@ describe('schema and connection behavior', () => {
   it('preserves clocks beyond JavaScript safe integers', async () => {
     const db = new DatabaseSync(':memory:');
     try {
-      const client = fromNodeSqlite(db);
-      const store = await createSqliteStore(client);
-      client.run(`insert into "Journal" values (9007199254740993, 'time', '{}', '{}')`);
+      const store = await createSqliteStore(fromNodeSqlite(db));
+      db.exec(`insert into "Journal" values (9007199254740993, 'time', '{}', '{}')`);
       const resource = {
         id: 'a',
         ownerId: 'owner',

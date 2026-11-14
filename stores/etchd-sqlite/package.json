@@ -1,7 +1,7 @@
 {
   "name": "etchd-sqlite",
   "version": "0.1.0",
-  "description": "SQLite store for etchd-base",
+  "description": "SQLite and libSQL stores for etchd-base",
   "private": true,
   "type": "module",
   "exports": {
@@ -19,12 +19,16 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "generate": "./scripts/generate.sh",
-    "test:bun": "bun test ./test/conformance.bun.ts"
+    "test:bun": "bun test ./test/conformance.bun.ts ./test/libsql/conformance.bun.ts",
+    "test:server": "vitest run --config vitest.server.config.ts"
   },
   "engines": {
     "node": ">=26"
   },
   "dependencies": {
     "etchd-base": "file:../.."
+  },
+  "devDependencies": {
+    "@libsql/client": "^0.18.0"
   }
 }

@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { afterAll, describe, expect, it } from 'vitest';
-import { generatedModule } from '../scripts/embed-sql.ts';
-import { createLibsqlStore } from '../src/store.ts';
+import { generatedModule } from '../../scripts/embed-sql.ts';
+import { createLibsqlStore } from '../../src/store.ts';
 import { database } from './database.ts';
 import { CommitTooLargeError, type StoredResource } from 'etchd-base';
 const db = database();
@@ -34,8 +34,8 @@ describe('libSQL schema and batch behavior', () => {
     await expect(store.maxClock()).rejects.toThrow();
   });
   it('embeds the checked in SQL exactly', () => {
-    const sql = readFileSync(new URL('../sql/schema.sql', import.meta.url), 'utf8');
-    expect(readFileSync(new URL('../src/schema.generated.ts', import.meta.url), 'utf8')).toBe(generatedModule(sql));
+    const sql = readFileSync(new URL('../../sql/schema.sql', import.meta.url), 'utf8');
+    expect(readFileSync(new URL('../../src/schema.generated.ts', import.meta.url), 'utf8')).toBe(generatedModule(sql));
   });
   it('rolls the entire batch back on both primary-key and guard failures', async () => {
     await db.freshStore();

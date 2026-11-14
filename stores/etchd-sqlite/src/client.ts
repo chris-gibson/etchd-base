@@ -1,32 +1,105 @@
-export type SqliteValue = string | number | bigint | null;
-export interface SqliteClient {
-  all(sql: string, params?: readonly SqliteValue[]): Record<string, unknown>[];
-  run(sql: string, params?: readonly SqliteValue[]): { changes: number };
+export type SqlValue = string | number | bigint | null;
+export type SqlStatement = { sql: string; args: readonly SqlValue[] };
+export interface BatchClient {
+  query(statement: SqlStatement): Promise<Record<string, unknown>[]>;
+  /** Runs every statement in one write transaction, or none. Rejects with BatchRejected on a constraint failure. */
+  batch(statements: readonly SqlStatement[]): Promise<Record<string, unknown>[][]>;
 }
-type Statement = {
-  all(...params: SqliteValue[]): unknown[];
-  run(...params: SqliteValue[]): { changes: number | bigint };
-};
+export class BatchRejected extends Error {
+  readonly statementIndex: number;
+  constructor(statementIndex: number, cause: unknown) {
+    super('Atomic batch rejected', { cause });
+    this.statementIndex = statementIndex;
+  }
+}
+const SQLITE_CONSTRAINT = 19;
+type Statement = { all(...params: SqlValue[]): unknown[] };
+type LocalDatabase = { statement(sql: string): Statement; isConstraint(error: unknown): boolean };
+// Local drivers are synchronous, so the whole batch runs with no await between begin and commit.
+function fromLocal(db: LocalDatabase): BatchClient {
+  const all = (s: SqlStatement) => db.statement(s.sql).all(...s.args) as Record<string, unknown>[];
+  return {
+    async query(statement) {
+      return all(statement);
+    },
+    async batch(statements) {
+      all({ sql: 'begin immediate', args: [] });
+      try {
+        const results = statements.map((statement, index) => {
+          try {
+            return all(statement);
+          } catch (error) {
+            throw db.isConstraint(error) ? new BatchRejected(index, error) : error;
+          }
+        });
+        all({ sql: 'commit', args: [] });
+        return results;
+      } catch (error) {
+        // SQLite rolls back by itself on errors such as SQLITE_FULL; a second rollback would hide the real error.
+        try {
+          all({ sql: 'rollback', args: [] });
+        } catch {}
+        throw error;
+      }
+    },
+  };
+}
+const extendedCode = (error: unknown, field: 'errcode' | 'errno') =>
+  typeof error === 'object' && error !== null && field in error ? Number(error[field as keyof typeof error]) : NaN;
 type NodeStatement = Statement & { setReadBigInts(enabled: boolean): void };
-export function fromNodeSqlite(db: { prepare(sql: string): NodeStatement }): SqliteClient {
+export function fromNodeSqlite(db: { prepare(sql: string): NodeStatement }): BatchClient {
   const cache = new Map<string, NodeStatement>();
-  const statement = (sql: string) => {
-    let prepared = cache.get(sql);
-    if (prepared === undefined) {
-      prepared = db.prepare(sql);
-      prepared.setReadBigInts(true);
-      cache.set(sql, prepared);
-    }
-    return prepared;
-  };
-  return {
-    all: (sql, params = []) => statement(sql).all(...params) as Record<string, unknown>[],
-    run: (sql, params = []) => ({ changes: Number(statement(sql).run(...params).changes) }),
-  };
+  return fromLocal({
+    statement(sql) {
+      let prepared = cache.get(sql);
+      if (prepared === undefined) {
+        prepared = db.prepare(sql);
+        prepared.setReadBigInts(true);
+        cache.set(sql, prepared);
+      }
+      return prepared;
+    },
+    isConstraint: (error) => (extendedCode(error, 'errcode') & 0xff) === SQLITE_CONSTRAINT,
+  });
 }
-export function fromBunSqlite(db: { query(sql: string): Statement }): SqliteClient {
+export function fromBunSqlite(db: { query(sql: string): Statement }): BatchClient {
+  return fromLocal({
+    statement: (sql) => db.query(sql),
+    isConstraint: (error) => (extendedCode(error, 'errno') & 0xff) === SQLITE_CONSTRAINT,
+  });
+}
+type DriverStatement = { sql: string; args: SqlValue[] };
+export type LibsqlClientLike = {
+  execute(statement: DriverStatement): Promise<{ rows: Record<string, unknown>[] }>;
+  batch(statements: DriverStatement[], mode: 'write'): Promise<{ rows: Record<string, unknown>[] }[]>;
+};
+export function fromLibsql(client: LibsqlClientLike): BatchClient {
   return {
-    all: (sql, params = []) => db.query(sql).all(...params) as Record<string, unknown>[],
-    run: (sql, params = []) => ({ changes: Number(db.query(sql).run(...params).changes) }),
+    async query(statement) {
+      return (await client.execute({ sql: statement.sql, args: [...statement.args] })).rows;
+    },
+    async batch(statements) {
+      try {
+        return (
+          await client.batch(
+            statements.map((s) => ({ sql: s.sql, args: [...s.args] })),
+            'write',
+          )
+        ).map((r) => r.rows);
+      } catch (error) {
+        // HTTP errors carry no extendedCode, so only the primary code and statement index are relied on.
+        if (
+          typeof error === 'object' &&
+          error !== null &&
+          'code' in error &&
+          error.code === 'SQLITE_CONSTRAINT' &&
+          'statementIndex' in error &&
+          Number.isInteger(error.statementIndex)
+        ) {
+          throw new BatchRejected(Number(error.statementIndex), error);
+        }
+        throw error;
+      }
+    },
   };
 }
