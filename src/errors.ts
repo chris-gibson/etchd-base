@@ -91,3 +91,20 @@ export class MissingWriteContextError extends EtchdError {
     super('Writes must run inside writeContext.run so the actor can be recorded');
   }
 }
+
+const HTTP_STATUSES: ReadonlyArray<[new (...args: never[]) => EtchdError, number]> = [
+  [VersionConflictError, 409],
+  [PreconditionRequiredError, 428],
+  [NotFoundError, 404],
+  [ValidationError, 422],
+  [InvalidIdempotencyKeyError, 400],
+  [IdempotencyKeyReuseError, 422],
+  [CommitTooLargeError, 413],
+  // 503 rather than 500: the write may have landed, and a client retrying with its key finds out.
+  [StoreError, 503],
+];
+
+/** The status an HTTP endpoint should answer with. Anything unrecognized is the service's own fault, so 500. */
+export function httpStatusOf(error: unknown): number {
+  return HTTP_STATUSES.find(([type]) => error instanceof type)?.[1] ?? 500;
+}
