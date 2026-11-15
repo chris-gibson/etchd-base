@@ -66,6 +66,17 @@ export interface NounService<T, A extends string = string> {
   update(ownerId: string, id: string, options: UpdateOptions<T, A>): Promise<StoredResource<T>>;
   delete(ownerId: string, id: string, options: DeleteOptions): Promise<StoredResource<T>>;
   get(ownerId: string, id: string): Promise<StoredResource<T> | null>;
+  /**
+   * For machine-level callers only, such as a service or admin token allowed to read every owner's data.
+   * Ignores the owner, so the caller must be authorized for any owner before this is reached;
+   * user requests go through get.
+   */
+  getById(id: string): Promise<StoredResource<T> | null>;
+  /**
+   * For machine-level callers only, like getById. Returns the non-deleted resources among ids in the
+   * order first asked for; missing and deleted ids are left out.
+   */
+  getMany(ids: readonly string[]): Promise<StoredResource<T>[]>;
   listByOwner(ownerId: string, page?: { after?: string; limit?: number }): Promise<Page<T>>;
   /** Records writes synchronously, then applies them as one atomic commit. Returns each resource in write order. */
   commit(record: (tx: Transaction<T, A>) => void): Promise<StoredResource<T>[]>;
@@ -387,6 +398,22 @@ export function createNounService<T, A extends string>(
     async get(ownerId, id) {
       const stored = await fromStore('get', () => store.get(id));
       return stored !== null && visibleTo(stored, ownerId) ? (stored as StoredResource<T>) : null;
+    },
+
+    async getById(id) {
+      const stored = await fromStore('get', () => store.get(id));
+      return stored !== null && !stored.deleted ? (stored as StoredResource<T>) : null;
+    },
+
+    async getMany(ids) {
+      const unique = [...new Set(ids)];
+      if (unique.length === 0) return [];
+      const found = await fromStore('getMany', () => store.getMany(unique));
+      const byId = new Map(found.map((stored) => [stored.id, stored]));
+      return unique.flatMap((id) => {
+        const stored = byId.get(id);
+        return stored !== undefined && !stored.deleted ? [stored as StoredResource<T>] : [];
+      });
     },
 
     async listByOwner(ownerId, page = {}) {

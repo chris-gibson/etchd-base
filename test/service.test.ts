@@ -446,3 +446,28 @@ describe('listByOwner', () => {
     expect(second).toMatchObject({ items: [{ id: c }], next: null });
   });
 });
+
+describe('machine-level reads', () => {
+  it('getById reads any owner but hides deleted resources', async () => {
+    const { profiles } = setup();
+    const created = await as('alice', () => profiles.create(alice));
+    expect(await profiles.get('bob', created.id)).toBeNull();
+    expect(await profiles.getById(created.id)).toMatchObject({ id: created.id, ownerId: 'alice' });
+
+    await as('alice', () => profiles.delete('alice', created.id, { expectedVersion: created.version }));
+    expect(await profiles.getById(created.id)).toBeNull();
+    expect(await profiles.getById('missing')).toBeNull();
+  });
+
+  it('getMany reads across owners in request order, once per id, skipping missing and deleted', async () => {
+    const { profiles } = setup();
+    const a = await as('alice', () => profiles.create(alice));
+    const b = await as('bob', () => profiles.create({ identityId: 'bob', email: 'bob@example.com' }));
+    const gone = await as('alice', () => profiles.create(alice));
+    await as('alice', () => profiles.delete('alice', gone.id, { expectedVersion: gone.version }));
+
+    const found = await profiles.getMany([b.id, 'missing', a.id, gone.id, b.id]);
+    expect(found.map((stored) => [stored.id, stored.ownerId])).toEqual([[b.id, 'bob'], [a.id, 'alice']]);
+    expect(await profiles.getMany([])).toEqual([]);
+  });
+});
