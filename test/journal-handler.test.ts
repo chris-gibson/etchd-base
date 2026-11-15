@@ -62,6 +62,8 @@ describe('journal handler', () => {
     expect(await status('/v1/journal?clock=abc')).toBe(400);
     expect(await status('/v1/journal?clock=9223372036854775808')).toBe(400);
     expect(await status('/v1/journal?clock=9223372036854775807')).toBe(200);
+    expect(await status('/v1/journal?clock=0009223372036854775807')).toBe(200);
+    expect(await status(`/v1/journal?clock=${'9'.repeat(100_000)}`)).toBe(400);
     expect(await status('/v1/journal?limit=0')).toBe(400);
     expect(await status('/v1/profile/journal')).toBe(404);
     expect(await status('/v2/profile/journal')).toBe(404);

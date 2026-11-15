@@ -1,4 +1,5 @@
 import { canonicalJson, jsonEqual, sha256Hex } from './canonical.ts';
+import { MAX_CLOCK } from './commit.ts';
 import { type WriteContext, writeContext } from './context.ts';
 import {
   EtchdError,
@@ -457,6 +458,10 @@ export function createNounService<T, A extends string>(
     },
 
     async readJournal(afterClock, limit) {
+      if (!Number.isInteger(limit) || limit < 1) throw new RangeError(`limit must be a positive integer, got ${limit}`);
+      if (typeof afterClock !== 'bigint' || afterClock < 0n || afterClock > MAX_CLOCK) {
+        throw new RangeError(`afterClock must be from 0 to ${MAX_CLOCK}, got ${String(afterClock)}`);
+      }
       return (await fromStore('readJournal', () => store.readJournal(afterClock, limit))) as JournalEntry<T>[];
     },
 

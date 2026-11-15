@@ -33,6 +33,7 @@ const json = (status: number, body: unknown, headers: Record<string, string> = {
   });
 
 const DIGITS = /^\d+$/;
+const MAX_CLOCK_DIGITS = MAX_CLOCK.toString().length;
 
 /**
  * Serves GET <basePath>/maxClock and GET <basePath>/v1/journal?clock=<c>&limit=<n>,
@@ -51,7 +52,9 @@ export function createJournalHandler(
   async function serveJournal(url: URL): Promise<Response> {
     const clockParam = url.searchParams.get('clock') ?? '0';
     const limitParam = url.searchParams.get('limit');
-    if (!DIGITS.test(clockParam) || BigInt(clockParam) > MAX_CLOCK) {
+    // Length first, so a huge digit string is turned away before BigInt parses it.
+    const significant = clockParam.replace(/^0+(?=\d)/, '');
+    if (!DIGITS.test(clockParam) || significant.length > MAX_CLOCK_DIGITS || BigInt(significant) > MAX_CLOCK) {
       return json(400, { error: `clock must be an integer from 0 to ${MAX_CLOCK}` });
     }
     if (limitParam !== null && (!DIGITS.test(limitParam) || Number(limitParam) < 1)) {

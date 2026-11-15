@@ -4,6 +4,8 @@ import {
   type JournalEntry,
   type CommitResult,
   assertValidCommit,
+  MAX_CLOCK,
+  StoreError,
   CommitTooLargeError,
 } from 'etchd-base';
 import { BatchRejected, type BatchClient, type SqlStatement } from './client.ts';
@@ -142,6 +144,12 @@ export async function createSqliteStore(client: BatchClient, options: SqliteStor
         });
         guard({ kind: 'idempotency', key: k.key });
       }
+      // Checked inside the batch, against the clock the journal inserts will actually build on.
+      const clocksGuard = statements.length;
+      statements.push({
+        sql: 'insert into "CommitGuard" (ok) select 0 where (select coalesce(max(clock), 0) from "Journal") > cast(? as integer)',
+        args: [(MAX_CLOCK - BigInt(commit.entries.length)).toString()],
+      });
       const journalStart = statements.length;
       for (const e of commit.entries)
         statements.push({
@@ -163,6 +171,7 @@ export async function createSqliteStore(client: BatchClient, options: SqliteStor
           };
         } catch (error) {
           if (!(error instanceof BatchRejected)) throw error;
+          if (error.statementIndex === clocksGuard) throw new StoreError('The journal has run out of clocks');
           const conflict = conflicts.get(error.statementIndex);
           if (!conflict) throw error.cause ?? error;
           if (conflict.kind === 'idempotency') return { ok: false, conflict };

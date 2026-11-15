@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, it, expect } from 'vitest';
 import { createSqliteStore, fromNodeSqlite, schemaSql } from '../src/index.ts';
+import { StoreError } from 'etchd-base';
 import { generatedModule } from '../scripts/embed-sql.ts';
 import { utf8Length } from '../src/store.ts';
 
@@ -67,8 +68,8 @@ describe('schema and connection behavior', () => {
       const store = await createSqliteStore(fromNodeSqlite(db));
       const next = {
         id: 'bad',
-        ownerId: 'owner',
-        version: 1.5,
+        ownerId: null as unknown as string,
+        version: 1,
         deleted: false,
         action: 'CREATED',
         createdAt: 'time',
@@ -81,7 +82,7 @@ describe('schema and connection behavior', () => {
           resources: [{ id: 'bad', expectedVersion: null, next }],
           entries: [{ createdAt: 'time', resource: next, meta: { commitId: 'commit' } }],
         }),
-      ).rejects.toThrow(/cannot store REAL value in INTEGER column/);
+      ).rejects.toThrow(/NOT NULL constraint failed/);
     } finally {
       db.close();
     }
@@ -153,9 +154,9 @@ describe('schema and connection behavior', () => {
           await second.commit({
             resources: [
               { id: 'b', expectedVersion: null, next: { ...next, id: 'b' } },
-              { id: 'a', expectedVersion: 9, next },
+              { id: 'a', expectedVersion: 9, next: { ...next, version: 10 } },
             ],
-            entries: [{ ...entry, resource: { ...next, id: 'b' } }, entry],
+            entries: [{ ...entry, resource: { ...next, id: 'b' } }, { ...entry, resource: { ...next, version: 10 } }],
           })
         ).ok,
       ).toBe(false);
@@ -165,6 +166,35 @@ describe('schema and connection behavior', () => {
       a.close();
       b.close();
       rmSync(directory, { recursive: true });
+    }
+  });
+  it('fails with StoreError, writing nothing, when the journal runs out of clocks', async () => {
+    const db = new DatabaseSync(':memory:');
+    try {
+      const store = await createSqliteStore(fromNodeSqlite(db));
+      db.exec(`insert into "Journal" values (9223372036854775806, 'time', '{}', '{}')`);
+      const resource = (id: string) => ({
+        id,
+        ownerId: 'owner',
+        version: 1,
+        deleted: false,
+        action: 'CREATED',
+        createdAt: 'time',
+        updatedAt: 'time',
+        updatedBy: 'actor',
+        resource: {},
+      });
+      const creating = (...ids: string[]) => ({
+        resources: ids.map((id) => ({ id, expectedVersion: null, next: resource(id) })),
+        entries: ids.map((id) => ({ createdAt: 'time', resource: resource(id), meta: { commitId: 'commit' } })),
+      });
+      await expect(store.commit(creating('a', 'b'))).rejects.toThrow(StoreError);
+      expect(await store.get('a')).toBeNull();
+      expect((await store.commit(creating('c'))).ok).toBe(true);
+      expect(await store.maxClock()).toBe(9223372036854775807n);
+      await expect(store.commit(creating('d'))).rejects.toThrow('run out of clocks');
+    } finally {
+      db.close();
     }
   });
   it('preserves clocks beyond JavaScript safe integers', async () => {

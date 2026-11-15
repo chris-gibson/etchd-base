@@ -1,4 +1,5 @@
 import { canonicalJson } from '../canonical.ts';
+import { MalformedCommitError } from '../errors.ts';
 import type { Commit, CommitResult, JournalEntry, Store, StoredResource, UnclockedJournalEntry } from '../types.ts';
 
 export type ConformanceOptions = {
@@ -68,6 +69,15 @@ function committed(result: CommitResult, what: string): JournalEntry[] {
   return result.entries;
 }
 
+/** Walks the class chain by name, so a subclass passes, and so does a store built against another copy of etchd-base. */
+function isMalformedCommitError(value: unknown): boolean {
+  if (value instanceof MalformedCommitError) return true;
+  for (let proto = value === null || typeof value !== 'object' ? null : Object.getPrototypeOf(value); proto !== null; proto = Object.getPrototypeOf(proto)) {
+    if (proto.constructor?.name === 'MalformedCommitError') return true;
+  }
+  return false;
+}
+
 async function rejectsAsMalformed(store: Store, commit: Commit, what: string): Promise<void> {
   let thrown: unknown;
   try {
@@ -75,9 +85,8 @@ async function rejectsAsMalformed(store: Store, commit: Commit, what: string): P
   } catch (error) {
     thrown = error;
   }
-  // By name, so a store built against another copy of etchd-base still passes.
-  if (!(thrown instanceof Error) || thrown.name !== 'StoreError') {
-    fail(`${what} should throw StoreError, got ${thrown === undefined ? 'a result' : String(thrown)}`);
+  if (!isMalformedCommitError(thrown)) {
+    fail(`${what} should throw MalformedCommitError, got ${thrown === undefined ? 'a result' : String(thrown)}`);
   }
 }
 
@@ -213,7 +222,7 @@ export function runStoreConformance(options: ConformanceOptions): void {
       same((await readAll(store)).length, 2, 'journal entries after the rejected commit');
     });
 
-    it('rejects a malformed commit with StoreError and writes nothing', async () => {
+    it('rejects a malformed commit with MalformedCommitError and writes nothing', async () => {
       const store = await create();
       committed(await store.commit(creating(resource('existing', 'owner-a'))), 'the seed');
       const fresh = resource('fresh', 'owner-a');
@@ -251,6 +260,17 @@ export function runStoreConformance(options: ConformanceOptions): void {
         store,
         { ...updating(resource('existing', 'owner-a'), resource('existing', 'owner-a', 2)), idempotency: { ...key, id: 'existing' } },
         'a key naming a resource the commit updates',
+      );
+      await rejectsAsMalformed(store, { ...creating(fresh), idempotency: { ...key, ownerId: 'owner-b' } }, 'a key recording another owner');
+      await rejectsAsMalformed(
+        store,
+        updating(resource('existing', 'owner-a', 5), resource('existing', 'owner-a', 3)),
+        'a write whose version does not follow its expected version',
+      );
+      await rejectsAsMalformed(
+        store,
+        { resources: [{ id: 'fresh', expectedVersion: null, next: fresh }], entries: [entryFor(resource('fresh', 'owner-b'))] },
+        'a last journal entry that differs from its write',
       );
 
       same(await store.get('fresh'), null, 'resource from the malformed commits');

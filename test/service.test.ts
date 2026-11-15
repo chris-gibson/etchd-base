@@ -471,3 +471,15 @@ describe('machine-level reads', () => {
     expect(await profiles.getMany([])).toEqual([]);
   });
 });
+
+describe('readJournal', () => {
+  it('rejects a limit or clock the store contract does not allow', async () => {
+    const { profiles } = setup();
+    await expect(profiles.readJournal(0n, 0)).rejects.toThrow(RangeError);
+    await expect(profiles.readJournal(0n, -1)).rejects.toThrow(RangeError);
+    await expect(profiles.readJournal(0n, 1.5)).rejects.toThrow(RangeError);
+    await expect(profiles.readJournal(-1n, 10)).rejects.toThrow(RangeError);
+    await expect(profiles.readJournal(2n ** 63n, 10)).rejects.toThrow(RangeError);
+    expect(await profiles.readJournal(2n ** 63n - 1n, 10)).toEqual([]);
+  });
+});

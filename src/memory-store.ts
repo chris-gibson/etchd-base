@@ -1,6 +1,5 @@
 import { compareIds } from './canonical.ts';
-import { assertValidCommit, MAX_CLOCK } from './commit.ts';
-import { StoreError } from './errors.ts';
+import { assertClocksAvailable, assertValidCommit } from './commit.ts';
 import type { Commit, CommitResult, IdempotencyRecord, JournalEntry, Store, StoredResource } from './types.ts';
 
 /**
@@ -61,7 +60,7 @@ export function createMemoryStore(): Store {
       assertValidCommit(commit);
       const rejected = check(commit);
       if (rejected !== undefined) return rejected;
-      if (clock + BigInt(commit.entries.length) > MAX_CLOCK) throw new StoreError('The journal has run out of clocks');
+      assertClocksAvailable(clock, commit.entries.length);
 
       for (const write of commit.resources) resources.set(write.id, structuredClone(write.next));
       if (commit.idempotency !== undefined) idempotency.set(commit.idempotency.key, { ...commit.idempotency });

@@ -52,6 +52,7 @@ the journal instead.
 | `CommitTooLargeError` | The commit exceeds the store's limits; nothing was written | 413 |
 | `StoreError` | The store failed; the write may or may not have been committed | 503 |
 | `MissingWriteContextError` | A write ran outside `writeContext.run` | 500 |
+| `MalformedCommitError` | A store was handed a commit that breaks the `Commit` rules, which means a bug in the code that built it; nothing was written | 500 |
 
 `httpStatusOf(error)` returns the status in the last column, and 500 for anything else, so an endpoint
 needs one catch:

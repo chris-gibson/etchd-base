@@ -125,7 +125,7 @@ describe('libSQL schema and batch behavior', () => {
   });
   it('rethrows a constraint failure that is not a precondition', async () => {
     const store = await db.freshStore();
-    const resource = { ...sample('bad'), version: 1.5 };
+    const resource = { ...sample('bad'), ownerId: null as unknown as string };
     await expect(
       store.commit({
         resources: [{ id: resource.id, expectedVersion: null, next: resource }],

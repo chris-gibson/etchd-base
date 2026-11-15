@@ -47,15 +47,16 @@ export type IdempotencyRecord = {
 };
 
 /**
- * Every store must reject a commit that breaks these rules with StoreError, by calling
- * assertValidCommit before touching storage.
+ * Every store must reject a commit that breaks these rules with MalformedCommitError, by calling
+ * assertValidCommit before touching storage. Each resource's journal entries climb one version at a
+ * time from its expectedVersion, and the last one equals its `next`.
  */
 export type Commit = {
   /** One per resource, even when the resource is written several times; each needs a journal entry. */
   resources: ResourceWrite[];
   /** At least one, each naming a resource in `resources`, in write order. The store assigns clocks in this order. */
   entries: UnclockedJournalEntry[];
-  /** Must not exist yet, and must name a resource the commit creates (expectedVersion null). */
+  /** Must not exist yet, and must name a resource the commit creates (expectedVersion null), with its owner. */
   idempotency?: IdempotencyRecord;
 };
 
@@ -90,7 +91,7 @@ export type PageRequest = {
  * atomically and assigns clocks. Run the conformance suite to prove a store.
  *
  * Clocks run from 1 to MAX_CLOCK (2^63 - 1); a store may assume every clock it is given is in
- * that range, and fails a commit that would run past it with StoreError.
+ * that range, and fails a commit that would run past it with StoreError by calling assertClocksAvailable.
  */
 export interface Store {
   /** Includes soft-deleted resources; the core decides what callers may see. */
@@ -104,7 +105,7 @@ export interface Store {
    * Applies every resource write, journal entry and the idempotency record, or none of them.
    * A failed precondition comes back as a conflict value. When several fail, a version conflict
    * wins over an idempotency conflict, and any one of the failing resource writes may be reported.
-   * A malformed commit throws StoreError; one over the store's own limits throws CommitTooLargeError.
+   * A malformed commit throws MalformedCommitError; one over the store's own limits throws CommitTooLargeError.
    */
   commit(commit: Commit): Promise<CommitResult>;
   /**

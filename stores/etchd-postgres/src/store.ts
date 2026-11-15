@@ -5,6 +5,7 @@ import {
   type IdempotencyConflict,
   type JournalEntry,
   type Store,
+  assertClocksAvailable,
   assertValidCommit,
   type StoredResource,
   type VersionConflict,
@@ -129,7 +130,9 @@ async function recordIdempotency(tx: SqlQueryable, commit: Commit): Promise<void
 async function appendJournal(tx: SqlQueryable, commit: Commit): Promise<JournalEntry[]> {
   await tx.query(`select pg_advisory_xact_lock(${CLOCK_LOCK})`);
   const [row] = await tx.query('select coalesce(max(clock), 0)::text as clock from "Journal"');
-  const first = BigInt(String(row!.clock)) + 1n;
+  const last = BigInt(String(row!.clock));
+  assertClocksAvailable(last, commit.entries.length);
+  const first = last + 1n;
   const entries = commit.entries.map((entry, i) => ({ clock: first + BigInt(i), ...entry }));
 
   for (let start = 0; start < entries.length; start += JOURNAL_ROWS_PER_INSERT) {

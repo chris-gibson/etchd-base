@@ -85,6 +85,12 @@ export class CommitTooLargeError extends EtchdError {}
 /** The store failed. A write may or may not have been committed, since a connection can drop during commit. */
 export class StoreError extends EtchdError {}
 
+/**
+ * A store was handed a commit that breaks the Commit rules. Nothing was written. It means a bug in
+ * whatever built the commit, not an outage, so it maps to 500 rather than StoreError's 503.
+ */
+export class MalformedCommitError extends EtchdError {}
+
 /** A write ran outside writeContext.run, so there is no actor to record. */
 export class MissingWriteContextError extends EtchdError {
   constructor() {
