@@ -1,13 +1,34 @@
 import { jsonEqual } from './canonical.ts';
 import { MalformedCommitError, StoreError } from './errors.ts';
-import type { Commit, UnclockedJournalEntry } from './types.ts';
+import type { Commit, StoredResource, UnclockedJournalEntry } from './types.ts';
 
 /** The largest clock any store hands out, so every backend can hold it as a signed 64-bit integer. */
 export const MAX_CLOCK = 2n ** 63n - 1n;
 
-/** Every store calls this with the clock it would start after, so running out fails the same way everywhere. */
+/**
+ * A store calls this with the clock it would start after, or makes the same check atomically with its
+ * journal insert and throws the same StoreError, so running out fails the same way everywhere.
+ */
 export function assertClocksAvailable(lastClock: bigint, count: number): void {
   if (lastClock + BigInt(count) > MAX_CLOCK) throw new StoreError('The journal has run out of clocks');
+}
+
+const META_FIELDS = [
+  'id',
+  'ownerId',
+  'version',
+  'deleted',
+  'action',
+  'createdAt',
+  'updatedAt',
+  'updatedBy',
+  'impersonatedBy',
+] as const;
+
+// The core hands over the same object for both, so the deep comparison only runs for other callers.
+function sameResource(a: StoredResource, b: StoredResource): boolean {
+  if (a === b) return true;
+  return META_FIELDS.every((field) => a[field] === b[field]) && (a.resource === b.resource || jsonEqual(a.resource, b.resource));
 }
 
 /**
@@ -31,6 +52,10 @@ export function assertValidCommit(commit: Commit): void {
     written.add(id);
     if (next.id !== id) throw new MalformedCommitError(`The write for resource ${id} holds resource ${next.id}`);
 
+    if (expectedVersion !== null && (!Number.isInteger(expectedVersion) || expectedVersion < 1)) {
+      throw new MalformedCommitError(`The write for resource ${id} expects version ${expectedVersion}, not null or a positive integer`);
+    }
+
     const entries = journal.get(id);
     if (entries === undefined) throw new MalformedCommitError(`The commit writes resource ${id} without a journal entry`);
     // Each entry is one write, so versions climb by one from the expected version and end at next.
@@ -42,7 +67,7 @@ export function assertValidCommit(commit: Commit): void {
         );
       }
     });
-    if (!jsonEqual(entries.at(-1)!.resource, next)) {
+    if (!sameResource(entries.at(-1)!.resource, next)) {
       throw new MalformedCommitError(`The last journal entry for resource ${id} does not match its write`);
     }
   }

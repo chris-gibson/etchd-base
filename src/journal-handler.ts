@@ -46,6 +46,9 @@ export function createJournalHandler(
   const basePath = (options.basePath ?? '').replace(/\/+$/, '');
   const defaultLimit = options.defaultLimit ?? 100;
   const maxLimit = options.maxLimit ?? 1000;
+  for (const [name, value] of [['defaultLimit', defaultLimit], ['maxLimit', maxLimit]] as const) {
+    if (!Number.isSafeInteger(value) || value < 1) throw new RangeError(`${name} must be a positive integer, got ${value}`);
+  }
   const maxClockPath = `${basePath}/maxClock`;
   const journalPath = `${basePath}/${JOURNAL_PROTOCOL_VERSION}/journal`;
 
@@ -61,7 +64,7 @@ export function createJournalHandler(
       return json(400, { error: 'limit must be a positive integer' });
     }
     const limit = Math.min(limitParam === null ? defaultLimit : Number(limitParam), maxLimit);
-    const entries = await source.readJournal(BigInt(clockParam), limit);
+    const entries = await source.readJournal(BigInt(significant), limit);
     instruments().journalEntriesServed.add(entries.length);
     return json(200, { entries: entries.map(serializeJournalEntry) });
   }

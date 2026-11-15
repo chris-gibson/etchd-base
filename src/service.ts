@@ -234,11 +234,15 @@ export function createNounService<T, A extends string>(
       ...(context.impersonatedBy !== undefined && { impersonatedBy: context.impersonatedBy }),
     };
 
+    // The resource write reuses its last entry's snapshot, so the store's commit check finds them identical cheaply.
+    const snapshots = new Map<string, StoredResource<T>>();
     const write = (next: StoredResource<T>, idempotencyKey?: string) => {
       working.set(next.id, next);
+      const snapshot = structuredClone(next);
+      snapshots.set(next.id, snapshot);
       entries.push({
         createdAt: at,
-        resource: structuredClone(next),
+        resource: snapshot,
         meta: idempotencyKey === undefined ? meta : { ...meta, idempotencyKey },
       });
       outcomes.push({ entry: entries.length - 1 });
@@ -298,8 +302,8 @@ export function createNounService<T, A extends string>(
     }
 
     const resources = [...expected]
-      .filter(([id]) => working.has(id))
-      .map(([id, expectedVersion]) => ({ id, expectedVersion, next: structuredClone(working.get(id)!) }));
+      .filter(([id]) => snapshots.has(id))
+      .map(([id, expectedVersion]) => ({ id, expectedVersion, next: snapshots.get(id)! }));
     return {
       commit: { resources, entries, ...(idempotency !== undefined && { idempotency }) },
       outcomes,

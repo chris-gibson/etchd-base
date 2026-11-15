@@ -13,7 +13,7 @@ import {
 import { defineResource } from '../src/resource.ts';
 import { createNounService } from '../src/service.ts';
 import type { Commit, Store } from '../src/types.ts';
-import { as, FIXED_NOW, intercepting, journalOf, setup } from './fixtures.ts';
+import { as, FIXED_NOW, intercepting, journalOf, profile, setup } from './fixtures.ts';
 
 const alice = { identityId: 'alice', email: 'alice@example.com' };
 
@@ -481,5 +481,15 @@ describe('readJournal', () => {
     await expect(profiles.readJournal(-1n, 10)).rejects.toThrow(RangeError);
     await expect(profiles.readJournal(2n ** 63n, 10)).rejects.toThrow(RangeError);
     expect(await profiles.readJournal(2n ** 63n - 1n, 10)).toEqual([]);
+  });
+});
+
+describe('store errors', () => {
+  it('passes through an etchd error from another copy of etchd-base instead of wrapping it as StoreError', async () => {
+    const { store } = setup();
+    const foreign = new Error('built by another copy');
+    Object.defineProperty(foreign, Symbol.for('etchd-base.error'), { value: ['MalformedCommitError', 'EtchdError'] });
+    const profiles = createNounService({ store: { ...store, commit: () => Promise.reject(foreign) }, resource: profile });
+    await expect(as('alice', () => profiles.create(alice))).rejects.toBe(foreign);
   });
 });

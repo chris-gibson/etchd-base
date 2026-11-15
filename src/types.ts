@@ -91,7 +91,8 @@ export type PageRequest = {
  * atomically and assigns clocks. Run the conformance suite to prove a store.
  *
  * Clocks run from 1 to MAX_CLOCK (2^63 - 1); a store may assume every clock it is given is in
- * that range, and fails a commit that would run past it with StoreError by calling assertClocksAvailable.
+ * that range, and fails a commit that would run past it with StoreError: by calling assertClocksAvailable,
+ * or with an equivalent check made atomically with its journal insert.
  */
 export interface Store {
   /** Includes soft-deleted resources; the core decides what callers may see. */

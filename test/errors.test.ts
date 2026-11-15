@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   CommitTooLargeError,
+  EtchdError,
   httpStatusOf,
   IdempotencyKeyReuseError,
   InvalidIdempotencyKeyError,
@@ -31,5 +32,38 @@ describe('httpStatusOf', () => {
     ['not an error', 500],
   ])('maps %o to %i', (error, status) => {
     expect(httpStatusOf(error)).toBe(status);
+  });
+});
+
+describe('error identity', () => {
+  // Stands in for the same classes loaded from a second copy of etchd-base.
+  function foreign(codes: string[]): Error {
+    const error = new Error('from another copy');
+    Object.defineProperty(error, Symbol.for('etchd-base.error'), { value: codes });
+    return error;
+  }
+
+  it('matches errors from another copy of etchd-base by code', () => {
+    const malformed = foreign(['MalformedCommitError', 'EtchdError']);
+    expect(malformed).toBeInstanceOf(MalformedCommitError);
+    expect(malformed).toBeInstanceOf(EtchdError);
+    expect(malformed).not.toBeInstanceOf(StoreError);
+    expect(httpStatusOf(malformed)).toBe(500);
+    expect(httpStatusOf(foreign(['StoreError', 'EtchdError']))).toBe(503);
+  });
+
+  it('matches a subclass as its parent, and by prototype as itself', () => {
+    class PgStoreError extends StoreError {}
+    const error = new PgStoreError('pg down');
+    expect(error).toBeInstanceOf(StoreError);
+    expect(error).toBeInstanceOf(EtchdError);
+    expect(new StoreError('down')).not.toBeInstanceOf(PgStoreError);
+    expect(httpStatusOf(error)).toBe(503);
+  });
+
+  it('names errors by code, so minified class names do not leak', () => {
+    expect(new MalformedCommitError('bug').name).toBe('MalformedCommitError');
+    class GoneForGood extends NotFoundError {}
+    expect(new GoneForGood('a').name).toBe('GoneForGood');
   });
 });

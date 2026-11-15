@@ -91,3 +91,12 @@ describe('journal handler', () => {
     expect(await body(response)).toEqual({ status: 500, json: { error: 'journal unavailable' } });
   });
 });
+
+describe('journal handler options', () => {
+  it('rejects limits that are not positive integers when the handler is created', () => {
+    const { profiles } = setup();
+    for (const options of [{ defaultLimit: 0 }, { maxLimit: Infinity }, { maxLimit: 2.5 }, { defaultLimit: Number.NaN }]) {
+      expect(() => createJournalHandler(profiles, options)).toThrow(RangeError);
+    }
+  });
+});
