@@ -28,6 +28,18 @@ await profiles.update(ownerId, created.id, {
 
 Writes return the stored resource. Ids are always generated UUIDv7 GUIDs.
 
+## Owners and authorization
+
+etchd-base never sees tokens: the app authenticates the caller and decides which owner a request acts for.
+`get`, `listByOwner`, `update` and `delete` take that `ownerId`, and treat another owner's resource as
+missing (404), so a user request cannot reach someone else's data.
+
+`getById(id)` and `getMany(ids)` ignore the owner. They are for machine-level authorization only, such as a
+service or admin token allowed to read every owner's data, or an app that applies its own sharing rules and
+answers 403 itself. Check the caller before calling them. Each result carries its `ownerId`, so a machine
+can read by id and then update or delete with that owner. Reading every change across owners goes through
+the journal instead.
+
 | Error | When | `httpStatusOf` |
 | --- | --- | --- |
 | `VersionConflictError` | The expected version is stale, or the resource changed since it was read | 409 |
@@ -76,7 +88,7 @@ mounts in any framework that can hand over a `Request`:
 | --- | --- | --- |
 | `.` | `etchd-base` | Types, the core, the memory store, the journal handler, and the conformance suite (`etchd-base/conformance`) |
 | `stores/etchd-postgres` | `etchd-postgres` | The Postgres store |
-| `stores/etchd-sqlite` | `etchd-sqlite` | The SQLite store (not built yet) |
+| `stores/etchd-sqlite-libsql` | `etchd-sqlite-libsql` | The SQLite and libSQL stores: `node:sqlite`, `bun:sqlite`, libSQL files, libSQL servers and Turso |
 
 The store packages live in this repo only during early development, so a change to the store interface
 and the matching store fixes land together. Once the interface is final, each store moves to its own
@@ -84,7 +96,7 @@ repo and this repo keeps only `etchd-base`.
 
 ## Development
 
-Targets Node 26, the current LTS (Bun works too). The Postgres tests need Docker.
+Targets Node 26, the current LTS (Bun works too). The Postgres and libSQL server tests need Docker.
 
 ```sh
 npm install
