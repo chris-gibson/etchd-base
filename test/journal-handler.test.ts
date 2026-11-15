@@ -95,8 +95,15 @@ describe('journal handler', () => {
 describe('journal handler options', () => {
   it('rejects limits that are not positive integers when the handler is created', () => {
     const { profiles } = setup();
-    for (const options of [{ defaultLimit: 0 }, { maxLimit: Infinity }, { maxLimit: 2.5 }, { defaultLimit: Number.NaN }]) {
+    for (const options of [
+      { defaultLimit: 0 },
+      { maxLimit: Infinity },
+      { maxLimit: 2.5 },
+      { defaultLimit: Number.NaN },
+      { maxLimit: Number.MAX_SAFE_INTEGER },
+    ]) {
       expect(() => createJournalHandler(profiles, options)).toThrow(RangeError);
     }
+    expect(() => createJournalHandler(profiles, { maxLimit: Number.MAX_SAFE_INTEGER - 1 })).not.toThrow();
   });
 });

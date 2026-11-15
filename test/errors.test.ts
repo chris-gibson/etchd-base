@@ -50,6 +50,9 @@ describe('error identity', () => {
     expect(malformed).not.toBeInstanceOf(StoreError);
     expect(httpStatusOf(malformed)).toBe(500);
     expect(httpStatusOf(foreign(['StoreError', 'EtchdError']))).toBe(503);
+    const notAnError = { [Symbol.for('etchd-base.error')]: ['VersionConflictError', 'EtchdError'] };
+    expect(notAnError).not.toBeInstanceOf(VersionConflictError);
+    expect(httpStatusOf(notAnError)).toBe(500);
   });
 
   it('matches a subclass as its parent, and by prototype as itself', () => {

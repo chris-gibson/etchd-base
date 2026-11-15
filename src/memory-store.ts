@@ -1,5 +1,5 @@
 import { compareIds } from './canonical.ts';
-import { assertClocksAvailable, assertValidCommit } from './commit.ts';
+import { assertClocksAvailable, assertValidCommit, MAX_CLOCK } from './commit.ts';
 import type { Commit, CommitResult, IdempotencyRecord, JournalEntry, Store, StoredResource } from './types.ts';
 
 /**
@@ -7,7 +7,10 @@ import type { Commit, CommitResult, IdempotencyRecord, JournalEntry, Store, Stor
  * without awaiting, so it applies as one step and commit order is clock order.
  */
 export type MemoryStoreOptions = {
-  /** The clock the journal starts after, for tests that need a store near MAX_CLOCK. */
+  /**
+   * For tests that need a store near MAX_CLOCK: the journal starts with one placeholder entry at this
+   * clock, as a database seeded with a row there would, so maxClock and readJournal agree. 0 to MAX_CLOCK.
+   */
   lastClock?: bigint;
 };
 
@@ -16,6 +19,10 @@ export function createMemoryStore(options: MemoryStoreOptions = {}): Store {
   const idempotency = new Map<string, IdempotencyRecord>();
   const journal: JournalEntry[] = [];
   let clock = options.lastClock ?? 0n;
+  if (clock < 0n || clock > MAX_CLOCK) throw new RangeError(`lastClock must be from 0 to ${MAX_CLOCK}, got ${clock}`);
+  if (clock > 0n) {
+    journal.push({ clock, createdAt: new Date(0).toISOString(), resource: {} as StoredResource, meta: { commitId: 'seed' } });
+  }
 
   function check(commit: Commit): CommitResult | undefined {
     for (const write of commit.resources) {

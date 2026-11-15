@@ -1,5 +1,5 @@
 import { SpanStatusCode } from '@opentelemetry/api';
-import { journalReadProblem, MAX_CLOCK } from './commit.ts';
+import { journalReadProblem, limitProblem, MAX_CLOCK } from './commit.ts';
 import { inSpan, instruments } from './telemetry.ts';
 import type { JournalEntry } from './types.ts';
 
@@ -50,7 +50,8 @@ export function createJournalHandler(
   const defaultLimit = options.defaultLimit ?? 100;
   const maxLimit = options.maxLimit ?? 1000;
   for (const [name, value] of [['defaultLimit', defaultLimit], ['maxLimit', maxLimit]] as const) {
-    if (!Number.isSafeInteger(value) || value < 1) throw new RangeError(`${name} must be a positive integer, got ${value}`);
+    const problem = limitProblem(value);
+    if (problem !== undefined) throw new RangeError(`${name}: ${problem}`);
   }
   const maxClockPath = `${basePath}/maxClock`;
   const journalPath = `${basePath}/${JOURNAL_PROTOCOL_VERSION}/journal`;

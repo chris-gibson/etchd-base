@@ -5,6 +5,12 @@ const BRAND = Symbol.for('etchd-base.error');
 
 type ErrorClass = { readonly code?: string };
 
+// Error.isError also recognises errors from another realm; instanceof Error is the fallback where it is missing.
+const isError = (value: unknown): boolean =>
+  typeof (Error as { isError?: (v: unknown) => boolean }).isError === 'function'
+    ? (Error as unknown as { isError: (v: unknown) => boolean }).isError(value)
+    : value instanceof Error;
+
 /**
  * instanceof matches by `code` rather than by prototype, so it works across copies of etchd-base and
  * survives minification, which renames classes. `name` stays the class name, for messages and logs
@@ -20,7 +26,7 @@ export class EtchdError extends Error {
 
   static override [Symbol.hasInstance](value: unknown): boolean {
     const codes = (value as { [BRAND]?: unknown } | null | undefined)?.[BRAND];
-    if (Object.hasOwn(this, 'code') && Array.isArray(codes)) return codes.includes(this.code);
+    if (Object.hasOwn(this, 'code') && Array.isArray(codes) && isError(value)) return codes.includes(this.code);
     return Function.prototype[Symbol.hasInstance].call(this, value);
   }
 
