@@ -68,6 +68,19 @@ function committed(result: CommitResult, what: string): JournalEntry[] {
   return result.entries;
 }
 
+async function rejectsAsMalformed(store: Store, commit: Commit, what: string): Promise<void> {
+  let thrown: unknown;
+  try {
+    await store.commit(commit);
+  } catch (error) {
+    thrown = error;
+  }
+  // By name, so a store built against another copy of etchd-base still passes.
+  if (!(thrown instanceof Error) || thrown.name !== 'StoreError') {
+    fail(`${what} should throw StoreError, got ${thrown === undefined ? 'a result' : String(thrown)}`);
+  }
+}
+
 async function readAll(store: Store): Promise<JournalEntry[]> {
   const all: JournalEntry[] = [];
   for (let after = 0n; ; ) {
@@ -168,6 +181,82 @@ export function runStoreConformance(options: ConformanceOptions): void {
       same(result, { ok: false, conflict: { kind: 'idempotency', key: 'once' } }, 'conflict');
       same(await store.get('b'), null, 'resource from the rejected commit');
       same(await store.getIdempotency('once'), record, 'original idempotency record');
+    });
+
+    it('reports a version conflict before an idempotency conflict', async () => {
+      const store = await create();
+      const record = { key: 'both', id: 'kept', ownerId: 'owner-a', requestHash: 'h' };
+      committed(await store.commit({ ...creating(resource('kept', 'owner-a')), idempotency: record }), 'the seed');
+
+      same(
+        await store.commit({ ...creating(resource('kept', 'owner-a')), idempotency: record }),
+        { ok: false, conflict: { kind: 'version', id: 'kept', actual: 1 } },
+        'a commit failing both checks',
+      );
+    });
+
+    it('reports one of the stale writes when several fail', async () => {
+      const store = await create();
+      committed(await store.commit(creating(resource('left', 'owner-a'), resource('right', 'owner-a'))), 'the seed');
+
+      const result = await store.commit({
+        resources: [
+          { id: 'right', expectedVersion: 5, next: resource('right', 'owner-a', 6) },
+          { id: 'left', expectedVersion: 5, next: resource('left', 'owner-a', 6) },
+        ],
+        entries: [entryFor(resource('right', 'owner-a', 6)), entryFor(resource('left', 'owner-a', 6))],
+      });
+      if (result.ok || result.conflict.kind !== 'version' || !['left', 'right'].includes(result.conflict.id)) {
+        fail(`a commit with two stale writes should report either one, got ${stable(result)}`);
+      }
+      same(result.conflict.actual, 1, 'actual version of the reported write');
+      same((await readAll(store)).length, 2, 'journal entries after the rejected commit');
+    });
+
+    it('rejects a malformed commit with StoreError and writes nothing', async () => {
+      const store = await create();
+      committed(await store.commit(creating(resource('existing', 'owner-a'))), 'the seed');
+      const fresh = resource('fresh', 'owner-a');
+      const key = { key: 'malformed', id: 'fresh', ownerId: 'owner-a', requestHash: 'h' };
+
+      await rejectsAsMalformed(store, { resources: [], entries: [] }, 'a commit with no entries');
+      await rejectsAsMalformed(
+        store,
+        { resources: [{ id: 'fresh', expectedVersion: null, next: fresh }], entries: [] },
+        'a resource write with no journal entry',
+      );
+      await rejectsAsMalformed(
+        store,
+        {
+          resources: [
+            { id: 'fresh', expectedVersion: null, next: fresh },
+            { id: 'fresh', expectedVersion: null, next: fresh },
+          ],
+          entries: [entryFor(fresh)],
+        },
+        'two writes to one resource',
+      );
+      await rejectsAsMalformed(
+        store,
+        { resources: [{ id: 'fresh', expectedVersion: null, next: resource('other', 'owner-a') }], entries: [entryFor(fresh)] },
+        'a write whose resource has another id',
+      );
+      await rejectsAsMalformed(
+        store,
+        { ...creating(fresh), entries: [entryFor(fresh), entryFor(resource('stray', 'owner-a'))] },
+        'a journal entry with no resource write',
+      );
+      await rejectsAsMalformed(store, { ...creating(fresh), idempotency: { ...key, id: 'elsewhere' } }, 'a key naming an unwritten resource');
+      await rejectsAsMalformed(
+        store,
+        { ...updating(resource('existing', 'owner-a'), resource('existing', 'owner-a', 2)), idempotency: { ...key, id: 'existing' } },
+        'a key naming a resource the commit updates',
+      );
+
+      same(await store.get('fresh'), null, 'resource from the malformed commits');
+      same((await store.get('existing'))?.version, 1, 'resource a malformed commit tried to update');
+      same((await readAll(store)).length, 1, 'journal entries after the malformed commits');
+      same(await store.getIdempotency('malformed'), null, 'idempotency record from the malformed commits');
     });
 
     it('applies several journal entries for one resource write, in order', async () => {

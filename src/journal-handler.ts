@@ -1,4 +1,5 @@
 import { SpanStatusCode } from '@opentelemetry/api';
+import { MAX_CLOCK } from './commit.ts';
 import { inSpan, instruments } from './telemetry.ts';
 import type { JournalEntry } from './types.ts';
 
@@ -50,7 +51,9 @@ export function createJournalHandler(
   async function serveJournal(url: URL): Promise<Response> {
     const clockParam = url.searchParams.get('clock') ?? '0';
     const limitParam = url.searchParams.get('limit');
-    if (!DIGITS.test(clockParam)) return json(400, { error: 'clock must be a non-negative integer' });
+    if (!DIGITS.test(clockParam) || BigInt(clockParam) > MAX_CLOCK) {
+      return json(400, { error: `clock must be an integer from 0 to ${MAX_CLOCK}` });
+    }
     if (limitParam !== null && (!DIGITS.test(limitParam) || Number(limitParam) < 1)) {
       return json(400, { error: 'limit must be a positive integer' });
     }

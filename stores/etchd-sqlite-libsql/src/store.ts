@@ -3,7 +3,7 @@ import {
   type StoredResource,
   type JournalEntry,
   type CommitResult,
-  StoreError,
+  assertValidCommit,
   CommitTooLargeError,
 } from 'etchd-base';
 import { BatchRejected, type BatchClient, type SqlStatement } from './client.ts';
@@ -100,7 +100,7 @@ export async function createSqliteStore(client: BatchClient, options: SqliteStor
         : null;
     },
     async commit(commit): Promise<CommitResult> {
-      if (!commit.entries.length) throw new StoreError('A commit needs at least one journal entry');
+      assertValidCommit(commit);
       const statements: SqlStatement[] = [];
       const conflicts = new Map<number, VersionGuard | { kind: 'idempotency'; key: string }>();
       // Every precondition becomes a CommitGuard insert, so only a guard's CHECK failure means a conflict.
@@ -135,9 +135,7 @@ export async function createSqliteStore(client: BatchClient, options: SqliteStor
       }
       if (commit.idempotency) {
         const k = commit.idempotency;
-        const e = commit.entries.find((e) => e.resource.id === k.id);
-        if (!e)
-          throw new StoreError(`Idempotency key ${k.key} names resource ${k.id}, which the commit does not write`);
+        const e = commit.entries.find((e) => e.resource.id === k.id)!;
         statements.push({
           sql: 'insert into "IdempotentResources" (idempotency_key, resource_id, owner_id, request_hash, created_at) values (?, ?, ?, ?, ?) on conflict do nothing',
           args: [k.key, k.id, k.ownerId, k.requestHash, e.createdAt],

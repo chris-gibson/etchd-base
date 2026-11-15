@@ -155,7 +155,7 @@ describe('schema and connection behavior', () => {
               { id: 'b', expectedVersion: null, next: { ...next, id: 'b' } },
               { id: 'a', expectedVersion: 9, next },
             ],
-            entries: [entry],
+            entries: [{ ...entry, resource: { ...next, id: 'b' } }, entry],
           })
         ).ok,
       ).toBe(false);
