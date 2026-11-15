@@ -380,7 +380,9 @@ export function runStoreConformance(options: ConformanceOptions): void {
         if (!(thrown instanceof StoreError)) {
           fail(`a commit past MAX_CLOCK should throw StoreError, got ${thrown === undefined ? 'a result' : String(thrown)}`);
         }
-        same(await store.get('first'), null, 'resource from the commit past MAX_CLOCK');
+        same(await store.get('first'), null, 'first resource from the commit past MAX_CLOCK');
+        same(await store.get('second'), null, 'second resource from the commit past MAX_CLOCK');
+        same(await store.maxClock(), MAX_CLOCK - 1n, 'maxClock after the commit past MAX_CLOCK');
 
         const last = committed(await store.commit(creating(resource('last', 'owner-a'))), 'the commit ending at MAX_CLOCK');
         same(last[0]!.clock, MAX_CLOCK, 'clock of the last commit');

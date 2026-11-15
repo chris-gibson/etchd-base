@@ -2,10 +2,6 @@ import { compareIds } from './canonical.ts';
 import { assertClocksAvailable, assertValidCommit, MAX_CLOCK } from './commit.ts';
 import type { Commit, CommitResult, IdempotencyRecord, JournalEntry, Store, StoredResource } from './types.ts';
 
-/**
- * A store held in process memory, for tests and local development. Each commit runs
- * without awaiting, so it applies as one step and commit order is clock order.
- */
 export type MemoryStoreOptions = {
   /**
    * For tests that need a store near MAX_CLOCK: the journal starts with one placeholder entry at this
@@ -14,6 +10,10 @@ export type MemoryStoreOptions = {
   lastClock?: bigint;
 };
 
+/**
+ * A store held in process memory, for tests and local development. Each commit runs
+ * without awaiting, so it applies as one step and commit order is clock order.
+ */
 export function createMemoryStore(options: MemoryStoreOptions = {}): Store {
   const resources = new Map<string, StoredResource>();
   const idempotency = new Map<string, IdempotencyRecord>();

@@ -28,4 +28,15 @@ describe('assertValidCommit', () => {
   it('rejects a write whose body differs from its last entry while the metadata matches', () => {
     expect(() => assertValidCommit(commitOf(stored({ a: 1 }), stored({ a: 2 })))).toThrow(MalformedCommitError);
   });
+
+  it('rejects an expected version whose arithmetic would leave the safe integers', () => {
+    const at = (version: number) => ({ ...stored({}), version });
+    const updating = (expectedVersion: number, version: number): Commit => ({
+      resources: [{ id: 'a', expectedVersion, next: at(version) }],
+      entries: [{ createdAt: 'time', resource: at(version), meta: { commitId: 'c' } }],
+    });
+    expect(() => assertValidCommit(updating(2 ** 53, 2 ** 53))).toThrow(MalformedCommitError);
+    expect(() => assertValidCommit(updating(Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER))).toThrow(MalformedCommitError);
+    expect(() => assertValidCommit(updating(Number.MAX_SAFE_INTEGER - 1, Number.MAX_SAFE_INTEGER))).not.toThrow();
+  });
 });

@@ -79,12 +79,19 @@ export function assertValidCommit(commit: Commit): void {
     written.add(id);
     if (next.id !== id) throw new MalformedCommitError(`The write for resource ${id} holds resource ${next.id}`);
 
-    if (expectedVersion !== null && (!Number.isInteger(expectedVersion) || expectedVersion < 1)) {
-      throw new MalformedCommitError(`The write for resource ${id} expects version ${expectedVersion}, not null or a positive integer`);
-    }
-
     const entries = journal.get(id);
     if (entries === undefined) throw new MalformedCommitError(`The commit writes resource ${id} without a journal entry`);
+    // Safe integers only, through the last entry's version, so the version arithmetic below stays exact.
+    if (
+      expectedVersion !== null &&
+      (!Number.isSafeInteger(expectedVersion) ||
+        expectedVersion < 1 ||
+        expectedVersion > Number.MAX_SAFE_INTEGER - entries.length)
+    ) {
+      throw new MalformedCommitError(
+        `The write for resource ${id} expects version ${expectedVersion}, not null or a positive safe integer`,
+      );
+    }
     // Each entry is one write, so versions climb by one from the expected version and end at next.
     const base = expectedVersion ?? 0;
     entries.forEach((entry, i) => {

@@ -64,7 +64,9 @@ export function createJournalHandler(
     if (!DIGITS.test(clockParam) || significant.length > MAX_CLOCK_DIGITS) {
       return json(400, { error: `clock must be an integer from 0 to ${MAX_CLOCK}` });
     }
-    if (limitParam !== null && !DIGITS.test(limitParam)) return json(400, { error: 'limit must be a positive integer' });
+    if (limitParam !== null && (!DIGITS.test(limitParam) || Number(limitParam) < 1)) {
+      return json(400, { error: 'limit must be a positive integer' });
+    }
     const clock = BigInt(significant);
     const limit = Math.min(limitParam === null ? defaultLimit : Number(limitParam), maxLimit);
     const problem = journalReadProblem(clock, limit);

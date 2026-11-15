@@ -65,6 +65,9 @@ describe('journal handler', () => {
     expect(await status('/v1/journal?clock=0009223372036854775807')).toBe(200);
     expect(await status(`/v1/journal?clock=${'9'.repeat(100_000)}`)).toBe(400);
     expect(await status('/v1/journal?limit=0')).toBe(400);
+    const limitError = async (limit: string) =>
+      (await (await journal(new Request(`${BASE}/v1/journal?limit=${limit}`))).json()) as { error: string };
+    for (const limit of ['0', '-1', 'abc']) expect(await limitError(limit)).toEqual({ error: 'limit must be a positive integer' });
     expect(await status('/v1/profile/journal')).toBe(404);
     expect(await status('/v2/profile/journal')).toBe(404);
     expect(await status('/elsewhere')).toBe(404);

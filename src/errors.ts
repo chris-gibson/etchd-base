@@ -6,10 +6,8 @@ const BRAND = Symbol.for('etchd-base.error');
 type ErrorClass = { readonly code?: string };
 
 // Error.isError also recognises errors from another realm; instanceof Error is the fallback where it is missing.
-const isError = (value: unknown): boolean =>
-  typeof (Error as { isError?: (v: unknown) => boolean }).isError === 'function'
-    ? (Error as unknown as { isError: (v: unknown) => boolean }).isError(value)
-    : value instanceof Error;
+const nativeIsError = (Error as { isError?: (value: unknown) => boolean }).isError;
+const isError = (value: unknown): boolean => nativeIsError?.(value) ?? value instanceof Error;
 
 /**
  * instanceof matches by `code` rather than by prototype, so it works across copies of etchd-base and
