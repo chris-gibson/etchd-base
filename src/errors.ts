@@ -9,6 +9,10 @@ type ErrorClass = { readonly code?: string };
  * instanceof matches by `code` rather than by prototype, so it works across copies of etchd-base and
  * survives minification, which renames classes. A subclass without its own code still matches its
  * parents but is checked by prototype for itself.
+ *
+ * The code is the error's identity: a class that sets a built-in code (such as 'StoreError') is that
+ * error, and httpStatusOf treats it so. Subclasses that add a code of their own should prefix it
+ * (such as 'pg.PoolExhausted'); the unprefixed names are reserved for etchd-base.
  */
 export class EtchdError extends Error {
   static readonly code: string = 'EtchdError';

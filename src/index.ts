@@ -1,5 +1,11 @@
 export { canonicalJson, compareIds, jsonEqual, sha256Hex } from './canonical.ts';
-export { assertClocksAvailable, assertValidCommit, MAX_CLOCK } from './commit.ts';
+export {
+  assertClocksAvailable,
+  assertValidCommit,
+  journalReadProblem,
+  MAX_CLOCK,
+  outOfClocksError,
+} from './commit.ts';
 export { type WriteContext, writeContext } from './context.ts';
 export {
   CommitTooLargeError,

@@ -1,5 +1,5 @@
 import { SpanStatusCode } from '@opentelemetry/api';
-import { MAX_CLOCK } from './commit.ts';
+import { journalReadProblem, MAX_CLOCK } from './commit.ts';
 import { inSpan, instruments } from './telemetry.ts';
 import type { JournalEntry } from './types.ts';
 
@@ -16,7 +16,10 @@ export type JournalHandlerOptions = {
   /** Path prefix the endpoints are mounted under, such as '/internal'. */
   basePath?: string;
   defaultLimit?: number;
-  /** Larger requested limits are lowered to this. */
+  /**
+   * Larger requested limits are lowered to this. A positive integer: there is no unlimited setting, so
+   * one request can never pull the whole journal.
+   */
   maxLimit?: number;
 };
 
@@ -57,14 +60,15 @@ export function createJournalHandler(
     const limitParam = url.searchParams.get('limit');
     // Length first, so a huge digit string is turned away before BigInt parses it.
     const significant = clockParam.replace(/^0+(?=\d)/, '');
-    if (!DIGITS.test(clockParam) || significant.length > MAX_CLOCK_DIGITS || BigInt(significant) > MAX_CLOCK) {
+    if (!DIGITS.test(clockParam) || significant.length > MAX_CLOCK_DIGITS) {
       return json(400, { error: `clock must be an integer from 0 to ${MAX_CLOCK}` });
     }
-    if (limitParam !== null && (!DIGITS.test(limitParam) || Number(limitParam) < 1)) {
-      return json(400, { error: 'limit must be a positive integer' });
-    }
+    if (limitParam !== null && !DIGITS.test(limitParam)) return json(400, { error: 'limit must be a positive integer' });
+    const clock = BigInt(significant);
     const limit = Math.min(limitParam === null ? defaultLimit : Number(limitParam), maxLimit);
-    const entries = await source.readJournal(BigInt(significant), limit);
+    const problem = journalReadProblem(clock, limit);
+    if (problem !== undefined) return json(400, { error: problem });
+    const entries = await source.readJournal(clock, limit);
     instruments().journalEntriesServed.add(entries.length);
     return json(200, { entries: entries.map(serializeJournalEntry) });
   }

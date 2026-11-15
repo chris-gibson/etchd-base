@@ -481,6 +481,7 @@ describe('readJournal', () => {
     await expect(profiles.readJournal(-1n, 10)).rejects.toThrow(RangeError);
     await expect(profiles.readJournal(2n ** 63n, 10)).rejects.toThrow(RangeError);
     expect(await profiles.readJournal(2n ** 63n - 1n, 10)).toEqual([]);
+    await expect(profiles.readJournal(0 as unknown as bigint, 10)).rejects.toThrow('afterClock must be a bigint');
   });
 });
 

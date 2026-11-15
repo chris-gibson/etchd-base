@@ -5,7 +5,7 @@ import {
   type CommitResult,
   assertValidCommit,
   MAX_CLOCK,
-  StoreError,
+  outOfClocksError,
   CommitTooLargeError,
 } from 'etchd-base';
 import { BatchRejected, type BatchClient, type SqlStatement } from './client.ts';
@@ -171,7 +171,7 @@ export async function createSqliteStore(client: BatchClient, options: SqliteStor
           };
         } catch (error) {
           if (!(error instanceof BatchRejected)) throw error;
-          if (error.statementIndex === clocksGuard) throw new StoreError('The journal has run out of clocks');
+          if (error.statementIndex === clocksGuard) throw outOfClocksError();
           const conflict = conflicts.get(error.statementIndex);
           if (!conflict) throw error.cause ?? error;
           if (conflict.kind === 'idempotency') return { ok: false, conflict };

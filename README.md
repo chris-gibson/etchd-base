@@ -79,7 +79,8 @@ mounts in any framework that can hand over a `Request`:
 
 - `clock` is exclusive and defaults to 0, so a reader passes the last clock it processed. Clocks are strings in JSON
   and never exceed 2^63 − 1 (`MAX_CLOCK`), so every store can hold them as signed 64-bit integers.
-- `limit` defaults to 100 (`defaultLimit`). A larger request is lowered to 1000 (`maxLimit`), not rejected.
+- `limit` defaults to 100 (`defaultLimit`). A larger request is lowered to 1000 (`maxLimit`), not rejected. Both options
+  must be positive integers, checked when the handler is created; there is no unlimited setting.
 - Bad `clock` or `limit` answers 400, an unknown path 404, a method other than GET or HEAD 405,
   and `authorize` returning false 401. A store failure answers 500.
 - `basePath` mounts the endpoints under a prefix, such as `/internal`.

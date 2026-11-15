@@ -1,5 +1,5 @@
 import { canonicalJson, jsonEqual, sha256Hex } from './canonical.ts';
-import { MAX_CLOCK } from './commit.ts';
+import { journalReadProblem } from './commit.ts';
 import { type WriteContext, writeContext } from './context.ts';
 import {
   EtchdError,
@@ -234,15 +234,11 @@ export function createNounService<T, A extends string>(
       ...(context.impersonatedBy !== undefined && { impersonatedBy: context.impersonatedBy }),
     };
 
-    // The resource write reuses its last entry's snapshot, so the store's commit check finds them identical cheaply.
-    const snapshots = new Map<string, StoredResource<T>>();
     const write = (next: StoredResource<T>, idempotencyKey?: string) => {
       working.set(next.id, next);
-      const snapshot = structuredClone(next);
-      snapshots.set(next.id, snapshot);
       entries.push({
         createdAt: at,
-        resource: snapshot,
+        resource: structuredClone(next),
         meta: idempotencyKey === undefined ? meta : { ...meta, idempotencyKey },
       });
       outcomes.push({ entry: entries.length - 1 });
@@ -302,8 +298,8 @@ export function createNounService<T, A extends string>(
     }
 
     const resources = [...expected]
-      .filter(([id]) => snapshots.has(id))
-      .map(([id, expectedVersion]) => ({ id, expectedVersion, next: snapshots.get(id)! }));
+      .filter(([id]) => working.has(id))
+      .map(([id, expectedVersion]) => ({ id, expectedVersion, next: structuredClone(working.get(id)!) }));
     return {
       commit: { resources, entries, ...(idempotency !== undefined && { idempotency }) },
       outcomes,
@@ -462,10 +458,8 @@ export function createNounService<T, A extends string>(
     },
 
     async readJournal(afterClock, limit) {
-      if (!Number.isInteger(limit) || limit < 1) throw new RangeError(`limit must be a positive integer, got ${limit}`);
-      if (typeof afterClock !== 'bigint' || afterClock < 0n || afterClock > MAX_CLOCK) {
-        throw new RangeError(`afterClock must be from 0 to ${MAX_CLOCK}, got ${String(afterClock)}`);
-      }
+      const problem = journalReadProblem(afterClock, limit);
+      if (problem !== undefined) throw new RangeError(problem);
       return (await fromStore('readJournal', () => store.readJournal(afterClock, limit))) as JournalEntry<T>[];
     },
 

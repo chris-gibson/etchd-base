@@ -10,7 +10,23 @@ export const MAX_CLOCK = 2n ** 63n - 1n;
  * journal insert and throws the same StoreError, so running out fails the same way everywhere.
  */
 export function assertClocksAvailable(lastClock: bigint, count: number): void {
-  if (lastClock + BigInt(count) > MAX_CLOCK) throw new StoreError('The journal has run out of clocks');
+  if (lastClock + BigInt(count) > MAX_CLOCK) throw outOfClocksError();
+}
+
+/** For a store that checks the clock limit inside its own journal insert rather than through assertClocksAvailable. */
+export function outOfClocksError(): StoreError {
+  return new StoreError('The journal has run out of clocks');
+}
+
+/**
+ * The one definition of a valid journal read, shared by NounService.readJournal (RangeError) and the
+ * journal handler (400). Returns why the read is invalid, or undefined.
+ */
+export function journalReadProblem(afterClock: unknown, limit: unknown): string | undefined {
+  if (typeof afterClock !== 'bigint') return `afterClock must be a bigint, got ${typeof afterClock}`;
+  if (afterClock < 0n || afterClock > MAX_CLOCK) return `clock must be an integer from 0 to ${MAX_CLOCK}, got ${afterClock}`;
+  if (!Number.isSafeInteger(limit) || (limit as number) < 1) return `limit must be a positive integer, got ${String(limit)}`;
+  return undefined;
 }
 
 const META_FIELDS = [
@@ -25,10 +41,11 @@ const META_FIELDS = [
   'impersonatedBy',
 ] as const;
 
-// The core hands over the same object for both, so the deep comparison only runs for other callers.
+// Copies of one object stringify identically, so the native JSON.stringify settles the usual case and the
+// key-order-insensitive canonical comparison only runs when the key order differs.
 function sameResource(a: StoredResource, b: StoredResource): boolean {
-  if (a === b) return true;
-  return META_FIELDS.every((field) => a[field] === b[field]) && (a.resource === b.resource || jsonEqual(a.resource, b.resource));
+  if (!META_FIELDS.every((field) => a[field] === b[field])) return false;
+  return JSON.stringify(a.resource) === JSON.stringify(b.resource) || jsonEqual(a.resource, b.resource);
 }
 
 /**
