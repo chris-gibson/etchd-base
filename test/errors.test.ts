@@ -61,9 +61,14 @@ describe('error identity', () => {
     expect(httpStatusOf(error)).toBe(503);
   });
 
-  it('names errors by code, so minified class names do not leak', () => {
+  it('names errors by class, whatever their code', () => {
     expect(new MalformedCommitError('bug').name).toBe('MalformedCommitError');
     class GoneForGood extends NotFoundError {}
     expect(new GoneForGood('a').name).toBe('GoneForGood');
+    class PoolExhaustedError extends StoreError {
+      static override readonly code: string = 'pg.PoolExhausted';
+    }
+    expect(new PoolExhaustedError('pool').name).toBe('PoolExhaustedError');
+    expect(new PoolExhaustedError('pool')).toBeInstanceOf(StoreError);
   });
 });

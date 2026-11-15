@@ -25,7 +25,17 @@ export function outOfClocksError(): StoreError {
 export function journalReadProblem(afterClock: unknown, limit: unknown): string | undefined {
   if (typeof afterClock !== 'bigint') return `afterClock must be a bigint, got ${typeof afterClock}`;
   if (afterClock < 0n || afterClock > MAX_CLOCK) return `clock must be an integer from 0 to ${MAX_CLOCK}, got ${afterClock}`;
-  if (!Number.isSafeInteger(limit) || (limit as number) < 1) return `limit must be a positive integer, got ${String(limit)}`;
+  return limitProblem(limit);
+}
+
+/**
+ * The one rule for a page or journal limit, shared by every read the core checks. Kept below
+ * MAX_SAFE_INTEGER so the core's limit + 1 lookahead stays exact and every backend can bind it.
+ */
+export function limitProblem(limit: unknown): string | undefined {
+  if (!Number.isSafeInteger(limit) || (limit as number) < 1 || (limit as number) >= Number.MAX_SAFE_INTEGER) {
+    return `limit must be a positive integer below ${Number.MAX_SAFE_INTEGER}, got ${String(limit)}`;
+  }
   return undefined;
 }
 

@@ -15,6 +15,13 @@ runStoreConformance({
     databases.push(db);
     return createSqliteStore(fromBunSqlite(db));
   },
+  createAtClock: async (lastClock) => {
+    const db = new Database(':memory:');
+    databases.push(db);
+    const store = await createSqliteStore(fromBunSqlite(db));
+    db.run(`insert into "Journal" values (${lastClock}, 'time', '{}', '{}')`);
+    return store;
+  },
 });
 
 it('preserves clocks beyond safe integers on Bun', async () => {

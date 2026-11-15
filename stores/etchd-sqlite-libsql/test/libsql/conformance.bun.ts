@@ -6,6 +6,7 @@ afterAll(() => db.close());
 runStoreConformance({
   name: 'libSQL store on Bun',
   create: db.freshStore,
+  createAtClock: db.storeAtClock,
   describe,
   it,
 });

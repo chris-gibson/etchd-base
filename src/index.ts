@@ -3,6 +3,7 @@ export {
   assertClocksAvailable,
   assertValidCommit,
   journalReadProblem,
+  limitProblem,
   MAX_CLOCK,
   outOfClocksError,
 } from './commit.ts';
@@ -30,7 +31,7 @@ export {
   type SerializedJournalEntry,
   serializeJournalEntry,
 } from './journal-handler.ts';
-export { createMemoryStore } from './memory-store.ts';
+export { createMemoryStore, type MemoryStoreOptions } from './memory-store.ts';
 export { defineResource, type ResourceDefinition } from './resource.ts';
 export {
   CREATED,

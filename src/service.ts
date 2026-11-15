@@ -1,5 +1,5 @@
 import { canonicalJson, jsonEqual, sha256Hex } from './canonical.ts';
-import { journalReadProblem } from './commit.ts';
+import { journalReadProblem, limitProblem } from './commit.ts';
 import { type WriteContext, writeContext } from './context.ts';
 import {
   EtchdError,
@@ -78,9 +78,15 @@ export interface NounService<T, A extends string = string> {
    * order first asked for; missing and deleted ids are left out.
    */
   getMany(ids: readonly string[]): Promise<StoredResource<T>[]>;
+  /** A bad limit throws RangeError (500); an endpoint forwarding user input checks it with limitProblem first. */
   listByOwner(ownerId: string, page?: { after?: string; limit?: number }): Promise<Page<T>>;
   /** Records writes synchronously, then applies them as one atomic commit. Returns each resource in write order. */
   commit(record: (tx: Transaction<T, A>) => void): Promise<StoredResource<T>[]>;
+  /**
+   * A bad afterClock or limit throws RangeError, which httpStatusOf maps to 500: it is a bug in the
+   * caller. An endpoint that forwards user input checks it with journalReadProblem first and answers
+   * 400, as createJournalHandler does.
+   */
   readJournal(afterClock: bigint, limit: number): Promise<JournalEntry<T>[]>;
   maxClock(): Promise<bigint>;
 }
@@ -419,9 +425,8 @@ export function createNounService<T, A extends string>(
 
     async listByOwner(ownerId, page = {}) {
       const { after, limit } = page;
-      if (limit !== undefined && (!Number.isInteger(limit) || limit < 1)) {
-        throw new RangeError(`limit must be a positive integer, got ${limit}`);
-      }
+      const problem = limit === undefined ? undefined : limitProblem(limit);
+      if (problem !== undefined) throw new RangeError(problem);
       const rows = (
         await fromStore('listByOwner', () =>
           store.listByOwner(ownerId, {

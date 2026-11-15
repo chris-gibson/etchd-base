@@ -1,5 +1,6 @@
 import { canonicalJson } from '../canonical.ts';
-import { MalformedCommitError } from '../errors.ts';
+import { MAX_CLOCK } from '../commit.ts';
+import { MalformedCommitError, StoreError } from '../errors.ts';
 import type { Commit, CommitResult, JournalEntry, Store, StoredResource, UnclockedJournalEntry } from '../types.ts';
 
 export type ConformanceOptions = {
@@ -8,6 +9,11 @@ export type ConformanceOptions = {
   describe: (name: string, fn: () => void) => void;
   it: (name: string, fn: () => Promise<void>) => void;
   name?: string;
+  /**
+   * Returns a store over an empty database whose journal already ends at `lastClock`. Lets the suite
+   * check that a commit running past MAX_CLOCK fails with StoreError; without it that check is skipped.
+   */
+  createAtClock?: (lastClock: bigint) => Store | Promise<Store>;
   /** Commits fired at once in the visible-prefix test. */
   concurrentCommits?: number;
 };
@@ -358,6 +364,29 @@ export function runStoreConformance(options: ConformanceOptions): void {
       }
       same((await readAll(store)).slice(0, before.length), before, 'earlier entries after more commits');
     });
+
+    const { createAtClock } = options;
+    if (createAtClock !== undefined) {
+      it('fails a commit that would run past MAX_CLOCK with StoreError and writes nothing', async () => {
+        const store = await createAtClock(MAX_CLOCK - 1n);
+        same(await store.maxClock(), MAX_CLOCK - 1n, 'maxClock of a store created near the limit');
+
+        let thrown: unknown;
+        try {
+          await store.commit(creating(resource('first', 'owner-a'), resource('second', 'owner-a')));
+        } catch (error) {
+          thrown = error;
+        }
+        if (!(thrown instanceof StoreError)) {
+          fail(`a commit past MAX_CLOCK should throw StoreError, got ${thrown === undefined ? 'a result' : String(thrown)}`);
+        }
+        same(await store.get('first'), null, 'resource from the commit past MAX_CLOCK');
+
+        const last = committed(await store.commit(creating(resource('last', 'owner-a'))), 'the commit ending at MAX_CLOCK');
+        same(last[0]!.clock, MAX_CLOCK, 'clock of the last commit');
+        same(await store.maxClock(), MAX_CLOCK, 'maxClock at the limit');
+      });
+    }
 
     it('reads by id, by ids and by owner', async () => {
       const store = await create();

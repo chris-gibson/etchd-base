@@ -6,11 +6,16 @@ import type { Commit, CommitResult, IdempotencyRecord, JournalEntry, Store, Stor
  * A store held in process memory, for tests and local development. Each commit runs
  * without awaiting, so it applies as one step and commit order is clock order.
  */
-export function createMemoryStore(): Store {
+export type MemoryStoreOptions = {
+  /** The clock the journal starts after, for tests that need a store near MAX_CLOCK. */
+  lastClock?: bigint;
+};
+
+export function createMemoryStore(options: MemoryStoreOptions = {}): Store {
   const resources = new Map<string, StoredResource>();
   const idempotency = new Map<string, IdempotencyRecord>();
   const journal: JournalEntry[] = [];
-  let clock = 0n;
+  let clock = options.lastClock ?? 0n;
 
   function check(commit: Commit): CommitResult | undefined {
     for (const write of commit.resources) {

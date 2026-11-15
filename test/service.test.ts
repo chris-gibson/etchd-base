@@ -439,6 +439,10 @@ describe('listByOwner', () => {
     const [a, b, c] = created.map((stored) => stored.id).sort(compareIds);
 
     expect(await profiles.listByOwner('alice')).toMatchObject({ items: [{ id: a }, { id: b }, { id: c }], next: null });
+    for (const limit of [0, 1.5, 1e300, 2 ** 63, Number.MAX_SAFE_INTEGER]) {
+      await expect(profiles.listByOwner('alice', { limit })).rejects.toThrow(RangeError);
+    }
+    expect((await profiles.listByOwner('alice', { limit: Number.MAX_SAFE_INTEGER - 1 })).items).toHaveLength(3);
 
     const first = await profiles.listByOwner('alice', { limit: 2 });
     expect(first).toMatchObject({ items: [{ id: a }, { id: b }], next: b });

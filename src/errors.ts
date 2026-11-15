@@ -7,7 +7,8 @@ type ErrorClass = { readonly code?: string };
 
 /**
  * instanceof matches by `code` rather than by prototype, so it works across copies of etchd-base and
- * survives minification, which renames classes. A subclass without its own code still matches its
+ * survives minification, which renames classes. `name` stays the class name, for messages and logs
+ * only; never branch on it. A subclass without its own code still matches its
  * parents but is checked by prototype for itself.
  *
  * The code is the error's identity: a class that sets a built-in code (such as 'StoreError') is that
@@ -30,7 +31,7 @@ export class EtchdError extends Error {
       if (Object.hasOwn(type, 'code')) codes.push((type as ErrorClass).code!);
     }
     Object.defineProperty(this, BRAND, { value: Object.freeze(codes) });
-    this.name = Object.hasOwn(new.target, 'code') ? (new.target as ErrorClass).code! : new.target.name;
+    this.name = new.target.name;
   }
 }
 

@@ -81,7 +81,7 @@ export type CommitResult =
 
 export type PageRequest = {
   after?: string;
-  /** A positive integer: the core checks it, so stores need not. */
+  /** A positive integer below Number.MAX_SAFE_INTEGER: the core checks it, so stores need not. */
   limit?: number;
 };
 
