@@ -2,6 +2,7 @@
   "name": "etchd-sqlite-libsql",
   "version": "0.1.0",
   "description": "SQLite and libSQL stores for etchd-base",
+  "private": true,
   "keywords": [
     "etchd",
     "sqlite",

@@ -2,6 +2,7 @@
   "name": "etchd-postgres",
   "version": "0.1.0",
   "description": "Postgres store for etchd-base",
+  "private": true,
   "keywords": [
     "etchd",
     "postgres",
