@@ -72,6 +72,15 @@ When the adapter has a `maxBatchBytes`, a commit over it throws `CommitTooLargeE
 
 On the pinned Docker server, 10,000 statements and a 4 MiB value were accepted; a 5,000,000-byte value failed with `SQLITE_TOOBIG`. Server response limits also apply to reads (10 MB per response and 32 MB total by default).
 
+## Running your own libSQL server
+
+libSQL server 0.24.33 has a bug that can stop it accepting writes until it is restarted, while reads and `/health` keep working ([tursodatabase/libsql#2286](https://github.com/tursodatabase/libsql/issues/2286)). A few concurrent writers are enough to trigger it, with any client. Until a release fixes it:
+
+- Set `SQLD_CHECKPOINT_INTERVAL_S` on the server, such as `SQLD_CHECKPOINT_INTERVAL_S=5`. It checkpoints on a timer instead of after commits, which avoided the stall in our tests. Writes that arrive during a checkpoint can be refused as busy, and `fromLibsql` sends those again.
+- `@libsql/client` sets no request timeout, so a write to a stalled server waits forever. Pass `createClient` a `fetch` that times out. A timed-out write may still have landed, so give creates an idempotency key.
+
+We have not tested whether hosted Turso is affected. A local libSQL file does not use the server.
+
 ## Tests
 
 - `npm test`: conformance, schema, service and precision tests on `node:sqlite` and on a local libSQL file.

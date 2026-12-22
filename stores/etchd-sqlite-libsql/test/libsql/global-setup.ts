@@ -13,6 +13,9 @@ export default async function setup() {
     name,
     '--publish',
     '127.0.0.1::8080',
+    // Without it, this server can stop accepting writes: https://github.com/tursodatabase/libsql/issues/2286
+    '--env',
+    'SQLD_CHECKPOINT_INTERVAL_S=5',
     'ghcr.io/tursodatabase/libsql-server@sha256:6dd3eb276d9d3604e4a48ac4a999a2e267814732d57d7e94c04ba71482333a67',
   ]);
   const teardown = async () => {
