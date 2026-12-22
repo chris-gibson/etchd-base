@@ -94,7 +94,7 @@ mounts in any framework that can hand over a `Request`:
 
 | Endpoint | Returns |
 | --- | --- |
-| `GET /maxClock` | `{ "maxClock": "1042" }`: the largest clock a reader can safely read up to |
+| `GET /v1/maxClock` | `{ "maxClock": "1042" }`: the largest clock a reader can safely read up to |
 | `GET /v1/journal?clock=<c>&limit=<n>` | `{ "entries": [...] }`: entries with a clock greater than `c`, oldest first |
 
 - `clock` is exclusive and defaults to 0, so a reader passes the last clock it processed. Clocks are strings in JSON

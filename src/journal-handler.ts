@@ -39,7 +39,7 @@ const DIGITS = /^\d+$/;
 const MAX_CLOCK_DIGITS = MAX_CLOCK.toString().length;
 
 /**
- * Serves GET <basePath>/maxClock and GET <basePath>/v1/journal?clock=<c>&limit=<n>,
+ * Serves GET <basePath>/v1/maxClock and GET <basePath>/v1/journal?clock=<c>&limit=<n>,
  * where clock is exclusive and defaults to 0.
  */
 export function createJournalHandler(
@@ -53,7 +53,7 @@ export function createJournalHandler(
     const problem = limitProblem(value);
     if (problem !== undefined) throw new RangeError(`${name}: ${problem}`);
   }
-  const maxClockPath = `${basePath}/maxClock`;
+  const maxClockPath = `${basePath}/${JOURNAL_PROTOCOL_VERSION}/maxClock`;
   const journalPath = `${basePath}/${JOURNAL_PROTOCOL_VERSION}/journal`;
 
   async function serveJournal(url: URL): Promise<Response> {

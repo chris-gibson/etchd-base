@@ -27,7 +27,7 @@ describe('journal handler', () => {
   it('serves maxClock as a string', async () => {
     const { profiles } = await seeded(3);
     const journal = createJournalHandler(profiles);
-    expect(await body(await journal(new Request(`${BASE}/maxClock`)))).toEqual({
+    expect(await body(await journal(new Request(`${BASE}/v1/maxClock`)))).toEqual({
       status: 200,
       json: { maxClock: '3' },
     });
@@ -71,19 +71,19 @@ describe('journal handler', () => {
     expect(await status('/v1/profile/journal')).toBe(404);
     expect(await status('/v2/profile/journal')).toBe(404);
     expect(await status('/elsewhere')).toBe(404);
-    expect(await status('/maxClock', { method: 'POST' })).toBe(405);
+    expect(await status('/v1/maxClock', { method: 'POST' })).toBe(405);
 
     const guarded = createJournalHandler(profiles, { authorize: (request) => request.headers.has('authorization') });
-    expect((await guarded(new Request(`${BASE}/maxClock`))).status).toBe(401);
-    expect((await guarded(new Request(`${BASE}/maxClock`, { headers: { authorization: 'token' } }))).status).toBe(200);
+    expect((await guarded(new Request(`${BASE}/v1/maxClock`))).status).toBe(401);
+    expect((await guarded(new Request(`${BASE}/v1/maxClock`, { headers: { authorization: 'token' } }))).status).toBe(200);
   });
 
   it('serves under a base path', async () => {
     const { profiles } = await seeded(1);
     const journal = createJournalHandler(profiles, { basePath: '/internal/' });
-    expect((await journal(new Request(`${BASE}/internal/maxClock`))).status).toBe(200);
+    expect((await journal(new Request(`${BASE}/internal/v1/maxClock`))).status).toBe(200);
     expect((await journal(new Request(`${BASE}/internal/v1/journal`))).status).toBe(200);
-    expect((await journal(new Request(`${BASE}/maxClock`))).status).toBe(404);
+    expect((await journal(new Request(`${BASE}/v1/maxClock`))).status).toBe(404);
   });
 
   it('answers 500 when the store fails', async () => {
