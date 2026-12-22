@@ -1,6 +1,6 @@
 {
   "name": "etchd-base",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Journaled resource store core: every resource write appends a journal entry in the same atomic commit",
   "keywords": [
     "etchd",
