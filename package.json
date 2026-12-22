@@ -2,7 +2,19 @@
   "name": "etchd-base",
   "version": "0.1.0",
   "description": "Journaled resource store core: every resource write appends a journal entry in the same atomic commit",
-  "private": true,
+  "keywords": [
+    "etchd",
+    "journal",
+    "event-log",
+    "idempotency",
+    "optimistic-concurrency",
+    "microservices"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/chris-gibson/etchd-base.git"
+  },
   "type": "module",
   "workspaces": [
     "stores/*"
@@ -22,11 +34,13 @@
   ],
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
+    "prepack": "npm run build",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "build:all": "npm run build && npm run build --workspaces",
     "typecheck:all": "npm run typecheck && npm run typecheck --workspaces",
-    "test:all": "npm run build && npm test && npm test --workspaces"
+    "test:all": "npm run build && npm test && npm test --workspaces",
+    "test:packages": "tools/check-packages.sh"
   },
   "engines": {
     "node": ">=26"
