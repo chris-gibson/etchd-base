@@ -139,7 +139,10 @@ Targets Node 26, the current LTS (Bun works too). The Postgres and libSQL server
 npm install
 npm test            # etchd-base only
 npm run test:all    # build, then test every package
+npm run test:packages    # install the packed packages into an empty project and test them there
 ```
+
+CI also runs the Bun and libSQL server tests, the example service, and a short fuzz of every store.
 
 The `etchd-postgres` tests start a throwaway Postgres 17 container, run against it and remove it, even
 when tests fail. Set `ETCHD_TEST_DATABASE_URL` to use an existing database instead; the tests drop and
@@ -158,3 +161,7 @@ import { describe, it } from 'vitest'; // or bun:test, node:test
 
 runStoreConformance({ name: 'my store', create: () => createMyStore(freshDatabase()), describe, it });
 ```
+
+## License
+
+[MIT](LICENSE)

@@ -16,9 +16,10 @@ it('survives a connection dropped mid-transaction and keeps serving', async () =
   const client = fromPg(pool);
   const dropped = client.transaction(async (tx) => {
     const [row] = await tx.query('select pg_backend_pid() as pid');
-    const sleeping = tx.query('select pg_sleep(20)');
-    await admin.query('select pg_terminate_backend($1)', [row!.pid]);
-    await sleeping;
+    await Promise.all([
+      tx.query('select pg_sleep(20)'),
+      admin.query('select pg_terminate_backend($1)', [row!.pid]),
+    ]);
   });
   await expect(dropped).rejects.toThrow(/terminat/i);
   expect(await client.query('select 1 as one')).toEqual([{ one: 1 }]);

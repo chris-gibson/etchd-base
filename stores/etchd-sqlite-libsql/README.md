@@ -62,6 +62,8 @@ Every commit is one batch through `BatchClient.batch`, applied all or nothing:
 
 Each precondition (a create, an update, the idempotency key) is followed by a `CommitGuard` insert that fails its CHECK when the statement before it changed no row. A conflict is therefore always a guard failure; any other constraint failure, such as a STRICT type error, is rethrown. Resource guards come before the key's guard, so a commit that fails both reports the version conflict. The current version is read after the rollback; if a concurrent writer has already made the rejected precondition true, the store sends the batch again, up to three attempts. If SQLite has already rolled the transaction back itself (disk full, I/O error), the original error is rethrown.
 
+A busy libSQL server can refuse a write that waited too long for the lock (`SQLITE_BUSY`). Nothing was written, so `fromLibsql` sends it again, for up to 5 seconds before the service sees a `StoreError`. Change that with `fromLibsql(client, { busyTimeoutMs })`; 0 never resends. On the local drivers, `pragma busy_timeout` does this job.
+
 Clocks are numbered from `max(clock) + 1` inside the write transaction, so commit order is clock order. A malformed commit, such as a key naming a resource it does not create, throws `MalformedCommitError` before anything is sent.
 
 ## Commit size

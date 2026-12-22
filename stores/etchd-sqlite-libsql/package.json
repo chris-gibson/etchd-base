@@ -3,6 +3,18 @@
   "version": "0.1.0",
   "description": "SQLite and libSQL stores for etchd-base",
   "private": true,
+  "keywords": [
+    "etchd",
+    "sqlite",
+    "libsql",
+    "turso"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/chris-gibson/etchd-base.git",
+    "directory": "stores/etchd-sqlite-libsql"
+  },
   "type": "module",
   "exports": {
     ".": {
@@ -16,6 +28,7 @@
   ],
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
+    "prepack": "npm run build",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "generate": "./scripts/generate.sh",
@@ -25,16 +38,11 @@
   "engines": {
     "node": ">=26"
   },
-  "dependencies": {
-    "etchd-base": "file:../.."
+  "peerDependencies": {
+    "etchd-base": "^0.1.0"
   },
   "devDependencies": {
-    "@libsql/client": "^0.18.0"
-  },
-  "keywords": [
-    "etchd",
-    "sqlite",
-    "libsql",
-    "turso"
-  ]
+    "@libsql/client": "^0.18.0",
+    "etchd-base": "file:../.."
+  }
 }

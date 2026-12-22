@@ -89,19 +89,48 @@ export type LibsqlClientLike = {
 };
 // The tested libSQL server rejects values at 5,000,000 bytes; this leaves headroom for request overhead.
 const LIBSQL_MAX_BATCH_BYTES = 4_000_000;
-export type LibsqlOptions = { maxBatchBytes?: number };
+const LIBSQL_BUSY_TIMEOUT_MS = 5_000;
+const MAX_BUSY_DELAY_MS = 500;
+export type LibsqlOptions = {
+  maxBatchBytes?: number;
+  /** How long to keep resending while the database is locked, like SQLite's own busy_timeout. 0 never resends. */
+  busyTimeoutMs?: number;
+};
+const isBusy = (error: unknown) =>
+  typeof error === 'object' &&
+  error !== null &&
+  'code' in error &&
+  typeof error.code === 'string' &&
+  error.code.startsWith('SQLITE_BUSY');
 export function fromLibsql(client: LibsqlClientLike, options: LibsqlOptions = {}): BatchClient {
+  const busyTimeoutMs = options.busyTimeoutMs ?? LIBSQL_BUSY_TIMEOUT_MS;
+  // A busy error means the lock was never granted or the batch rolled back, so nothing was written and
+  // sending it again cannot apply it twice.
+  async function whileBusy<R>(send: () => Promise<R>): Promise<R> {
+    const deadline = Date.now() + busyTimeoutMs;
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await send();
+      } catch (error) {
+        const delay = Math.random() * Math.min(MAX_BUSY_DELAY_MS, 25 * 2 ** attempt);
+        if (!isBusy(error) || Date.now() + delay >= deadline) throw error;
+        await new Promise((resolve) => setTimeout(resolve, delay));
+      }
+    }
+  }
   return {
     maxBatchBytes: options.maxBatchBytes ?? LIBSQL_MAX_BATCH_BYTES,
     async query(statement) {
-      return (await client.execute({ sql: statement.sql, args: [...statement.args] })).rows;
+      return (await whileBusy(() => client.execute({ sql: statement.sql, args: [...statement.args] }))).rows;
     },
     async batch(statements) {
       try {
         return (
-          await client.batch(
-            statements.map((s) => ({ sql: s.sql, args: [...s.args] })),
-            'write',
+          await whileBusy(() =>
+            client.batch(
+              statements.map((s) => ({ sql: s.sql, args: [...s.args] })),
+              'write',
+            ),
           )
         ).map((r) => r.rows);
       } catch (error) {
