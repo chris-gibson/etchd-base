@@ -26,7 +26,8 @@ def provision(store, containers):
     postgres = store.startswith('pg')
     port = 5432 if postgres else 8080
     password = secrets.token_hex(16)
-    flags = ['-e', 'POSTGRES_PASSWORD=' + password] if postgres else []
+    # Without the interval, this libSQL server can stop accepting writes: github.com/tursodatabase/libsql/issues/2286
+    flags = ['-e', 'POSTGRES_PASSWORD=' + password] if postgres else ['-e', 'SQLD_CHECKPOINT_INTERVAL_S=5']
     image = 'postgres:' + store[2:] if postgres else LIBSQL
     cid = docker('run', '--detach', '--rm', '-p', f'127.0.0.1::{port}', *flags, image)
     containers.append(cid)
