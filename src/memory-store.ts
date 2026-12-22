@@ -1,4 +1,4 @@
-import { compareIds } from './canonical.ts';
+import { compareIds, jsonClone } from './canonical.ts';
 import { assertClocksAvailable, assertValidCommit, MAX_CLOCK } from './commit.ts';
 import type { Commit, CommitResult, IdempotencyRecord, JournalEntry, Store, StoredResource } from './types.ts';
 
@@ -74,9 +74,9 @@ export function createMemoryStore(options: MemoryStoreOptions = {}): Store {
       if (rejected !== undefined) return rejected;
       assertClocksAvailable(clock, commit.entries.length);
 
-      for (const write of commit.resources) resources.set(write.id, structuredClone(write.next));
+      for (const write of commit.resources) resources.set(write.id, jsonClone(write.next));
       if (commit.idempotency !== undefined) idempotency.set(commit.idempotency.key, { ...commit.idempotency });
-      const entries = commit.entries.map((entry) => ({ clock: ++clock, ...structuredClone(entry) }));
+      const entries = commit.entries.map((entry) => ({ clock: ++clock, ...jsonClone(entry) }));
       journal.push(...entries);
       return { ok: true, entries: structuredClone(entries) };
     },

@@ -65,6 +65,87 @@ describe('create', () => {
   });
 });
 
+describe('what a resource may hold', () => {
+  const anything = defineResource<Record<string, unknown>>({ ownerId: (body) => body.owner as string });
+  const open = (store?: Store) => {
+    const base = setup(store);
+    return { store: base.store, things: createNounService({ store: base.store, resource: anything }) };
+  };
+
+  it('rejects text some stores cannot hold, naming where it is', async () => {
+    const { store, things } = open();
+    const cases: [Record<string, unknown>, (string | number)[]][] = [
+      [{ owner: 'a', list: ['ok', { note: 'nul\0' }] }, ['list', 1, 'note']],
+      [{ owner: 'a', note: 'lone\ud800' }, ['note']],
+      [{ owner: 'a', inner: { 'key\0': 1 } }, ['inner']],
+    ];
+    for (const [body, path] of cases) {
+      const error = await as('a', () => things.create(body)).catch((e) => e);
+      expect(error).toBeInstanceOf(ValidationError);
+      expect(error.issues[0].path).toEqual(path);
+    }
+    const literal = await as('a', () => things.create({ owner: 'a', note: '\\u0000 \\ud800 😀' }));
+    expect(literal.resource.note).toBe('\\u0000 \\ud800 😀');
+    await expect(
+      as('a', () => things.update('a', literal.id, { expectedVersion: 1, mutate: (b) => ({ ...b, note: '\0' }) })),
+    ).rejects.toBeInstanceOf(ValidationError);
+    expect(await journalOf(store)).toHaveLength(1);
+  });
+
+  it('rejects an owner that is missing, not a string, unstorable or too long', async () => {
+    const { store, things } = open();
+    for (const owner of [undefined, null, 5, '', 'a\0', 'o'.repeat(256)]) {
+      await expect(as('a', () => things.create({ owner }))).rejects.toBeInstanceOf(ValidationError);
+    }
+    expect(await journalOf(store)).toEqual([]);
+  });
+
+  it('returns a write as a later read will', async () => {
+    const { things } = open();
+    const created = await as('a', () => things.create({ owner: 'a', at: FIXED_NOW, gone: undefined }));
+    expect(created.resource).toStrictEqual({ owner: 'a', at: FIXED_NOW.toISOString() });
+    expect(await things.get('a', created.id)).toStrictEqual(created);
+  });
+
+  it('refuses a write context with no usable actor', async () => {
+    const { store, things } = open();
+    for (const actor of [undefined, '', 'a\0'] as string[]) {
+      await expect(as({ actor }, () => things.create({ owner: 'a' }))).rejects.toThrow(/writeContext actor/);
+    }
+    await expect(as({ actor: 'a', correlationId: 'c\0' }, () => things.create({ owner: 'a' }))).rejects.toThrow(
+      /writeContext correlationId/,
+    );
+    expect(await journalOf(store)).toEqual([]);
+  });
+
+  it('never hands a store an id it cannot look up', async () => {
+    const { store } = setup();
+    const strict = (value: string) => {
+      if (value.includes('\0')) throw new Error('invalid byte sequence');
+    };
+    const { things } = open({
+      ...store,
+      get: (id) => (strict(id), store.get(id)),
+      getMany: (ids) => (ids.forEach(strict), store.getMany(ids)),
+      listByOwner: (owner, page) => (strict(owner), strict(page?.after ?? ''), store.listByOwner(owner, page)),
+    });
+    expect(await things.get('a', '\0')).toBeNull();
+    expect(await things.getById('\0')).toBeNull();
+    expect(await things.getMany(['\0'])).toEqual([]);
+    expect(await things.listByOwner('\0')).toEqual({ items: [], next: null });
+    await expect(things.listByOwner('a', { after: '\0' })).rejects.toBeInstanceOf(ValidationError);
+    await expect(
+      as('a', () => things.update('a', '\0', { expectedVersion: 1, mutate: (b) => b })),
+    ).rejects.toBeInstanceOf(NotFoundError);
+  });
+
+  it('refuses to declare a built-in or unusable action', () => {
+    for (const action of ['DELETED', 'CREATED', '', 'A\0']) {
+      expect(() => defineResource<object>({ ownerId: () => 'a', actions: [action] })).toThrow(TypeError);
+    }
+  });
+});
+
 describe('idempotency', () => {
   it('replays a key with the resource as it is now and writes nothing', async () => {
     const { store, profiles } = setup();

@@ -9,15 +9,15 @@ const stored = (resource: unknown): StoredResource => ({
   version: 1,
   deleted: false,
   action: 'CREATED',
-  createdAt: 'time',
-  updatedAt: 'time',
+  createdAt: '2026-01-02T03:04:05.678Z',
+  updatedAt: '2026-01-02T03:04:05.678Z',
   updatedBy: 'actor',
   resource,
 });
 
 const commitOf = (entry: StoredResource, next: StoredResource): Commit => ({
   resources: [{ id: 'a', expectedVersion: null, next }],
-  entries: [{ createdAt: 'time', resource: entry, meta: { commitId: 'c' } }],
+  entries: [{ createdAt: '2026-01-02T03:04:05.678Z', resource: entry, meta: { commitId: 'c' } }],
 });
 
 describe('assertValidCommit', () => {
@@ -33,7 +33,7 @@ describe('assertValidCommit', () => {
     const at = (version: number) => ({ ...stored({}), version });
     const updating = (expectedVersion: number, version: number): Commit => ({
       resources: [{ id: 'a', expectedVersion, next: at(version) }],
-      entries: [{ createdAt: 'time', resource: at(version), meta: { commitId: 'c' } }],
+      entries: [{ createdAt: '2026-01-02T03:04:05.678Z', resource: at(version), meta: { commitId: 'c' } }],
     });
     expect(() => assertValidCommit(updating(2 ** 53, 2 ** 53))).toThrow(MalformedCommitError);
     expect(() => assertValidCommit(updating(Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER))).toThrow(MalformedCommitError);

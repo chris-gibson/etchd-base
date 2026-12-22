@@ -46,15 +46,15 @@ describe('schema and connection behavior', () => {
         version: 1,
         deleted: false,
         action: 'CREATED',
-        createdAt: 'time',
-        updatedAt: 'time',
+        createdAt: '2026-01-02T03:04:05.678Z',
+        updatedAt: '2026-01-02T03:04:05.678Z',
         updatedBy: 'actor',
         resource: { blob: 'x'.repeat(200_000) },
       };
       await expect(
         store.commit({
           resources: [{ id: 'big', expectedVersion: null, next }],
-          entries: [{ createdAt: 'time', resource: next, meta: { commitId: 'commit' } }],
+          entries: [{ createdAt: '2026-01-02T03:04:05.678Z', resource: next, meta: { commitId: 'commit' } }],
         }),
       ).rejects.toThrow(/full/);
       expect(await store.get('big')).toBeNull();
@@ -66,23 +66,24 @@ describe('schema and connection behavior', () => {
     const db = new DatabaseSync(':memory:');
     try {
       const store = await createSqliteStore(fromNodeSqlite(db));
+      db.exec(`create trigger refuse before insert on "Journal" begin select raise(abort, 'refused by trigger'); end`);
       const next = {
         id: 'bad',
-        ownerId: null as unknown as string,
+        ownerId: 'owner',
         version: 1,
         deleted: false,
         action: 'CREATED',
-        createdAt: 'time',
-        updatedAt: 'time',
+        createdAt: '2026-01-02T03:04:05.678Z',
+        updatedAt: '2026-01-02T03:04:05.678Z',
         updatedBy: 'actor',
         resource: {},
       };
       await expect(
         store.commit({
           resources: [{ id: 'bad', expectedVersion: null, next }],
-          entries: [{ createdAt: 'time', resource: next, meta: { commitId: 'commit' } }],
+          entries: [{ createdAt: '2026-01-02T03:04:05.678Z', resource: next, meta: { commitId: 'commit' } }],
         }),
-      ).rejects.toThrow(/NOT NULL constraint failed/);
+      ).rejects.toThrow(/refused by trigger/);
     } finally {
       db.close();
     }
@@ -139,12 +140,12 @@ describe('schema and connection behavior', () => {
         version: 1,
         deleted: false,
         action: 'CREATED',
-        createdAt: 'time',
-        updatedAt: 'time',
+        createdAt: '2026-01-02T03:04:05.678Z',
+        updatedAt: '2026-01-02T03:04:05.678Z',
         updatedBy: 'actor',
         resource: {},
       };
-      const entry = { createdAt: 'time', resource: next, meta: { commitId: 'commit' } };
+      const entry = { createdAt: '2026-01-02T03:04:05.678Z', resource: next, meta: { commitId: 'commit' } };
       expect(
         (await first.commit({ resources: [{ id: 'a', expectedVersion: null, next }], entries: [entry] })).ok,
       ).toBe(true);
@@ -179,14 +180,14 @@ describe('schema and connection behavior', () => {
         version: 1,
         deleted: false,
         action: 'CREATED',
-        createdAt: 'time',
-        updatedAt: 'time',
+        createdAt: '2026-01-02T03:04:05.678Z',
+        updatedAt: '2026-01-02T03:04:05.678Z',
         updatedBy: 'actor',
         resource: {},
       });
       const creating = (...ids: string[]) => ({
         resources: ids.map((id) => ({ id, expectedVersion: null, next: resource(id) })),
-        entries: ids.map((id) => ({ createdAt: 'time', resource: resource(id), meta: { commitId: 'commit' } })),
+        entries: ids.map((id) => ({ createdAt: '2026-01-02T03:04:05.678Z', resource: resource(id), meta: { commitId: 'commit' } })),
       });
       await expect(store.commit(creating('a', 'b'))).rejects.toThrow(StoreError);
       expect(await store.get('a')).toBeNull();
@@ -208,14 +209,14 @@ describe('schema and connection behavior', () => {
         version: 1,
         deleted: false,
         action: 'CREATED',
-        createdAt: 'time',
-        updatedAt: 'time',
+        createdAt: '2026-01-02T03:04:05.678Z',
+        updatedAt: '2026-01-02T03:04:05.678Z',
         updatedBy: 'actor',
         resource: {},
       };
       const result = await store.commit({
         resources: [{ id: 'a', expectedVersion: null, next: resource }],
-        entries: [{ createdAt: 'time', resource, meta: { commitId: 'commit' } }],
+        entries: [{ createdAt: '2026-01-02T03:04:05.678Z', resource, meta: { commitId: 'commit' } }],
       });
       expect(result.ok && result.entries[0]!.clock).toBe(9007199254740994n);
       expect(await store.maxClock()).toBe(9007199254740994n);

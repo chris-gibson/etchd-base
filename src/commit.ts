@@ -1,5 +1,6 @@
 import { jsonEqual } from './canonical.ts';
 import { MalformedCommitError, StoreError } from './errors.ts';
+import { identifierProblem, isStorableTime, jsonTextProblem, textProblem } from './storable.ts';
 import type { Commit, StoredResource, UnclockedJournalEntry } from './types.ts';
 
 /** The largest clock any store hands out, so every backend can hold it as a signed 64-bit integer. */
@@ -58,6 +59,42 @@ function sameResource(a: StoredResource, b: StoredResource): boolean {
   return JSON.stringify(a.resource) === JSON.stringify(b.resource) || jsonEqual(a.resource, b.resource);
 }
 
+function assertStorable(entry: UnclockedJournalEntry): void {
+  const { resource, meta } = entry;
+  const reject = (what: string, problem: string | undefined) => {
+    if (problem !== undefined) throw new MalformedCommitError(`The journal entry for resource ${resource.id}: ${what} ${problem}`);
+  };
+  reject('id', identifierProblem(resource.id));
+  reject('ownerId', identifierProblem(resource.ownerId));
+  reject('action', textProblem(resource.action));
+  reject('updatedBy', textProblem(resource.updatedBy));
+  reject('commitId', textProblem(meta.commitId));
+  const optional = {
+    impersonatedBy: resource.impersonatedBy,
+    actor: meta.actor,
+    correlationId: meta.correlationId,
+    idempotencyKey: meta.idempotencyKey,
+  };
+  for (const [name, value] of Object.entries(optional)) reject(name, value === undefined ? undefined : textProblem(value));
+  for (const [name, value] of [
+    ['createdAt', entry.createdAt],
+    ['resource createdAt', resource.createdAt],
+    ['resource updatedAt', resource.updatedAt],
+  ] as const) {
+    reject(name, isStorableTime(value) ? undefined : `must be a time as Date.toISOString writes it, got ${String(value)}`);
+  }
+
+  let json: string | undefined;
+  try {
+    json = JSON.stringify(resource.resource);
+  } catch (error) {
+    reject('body', `cannot be written as JSON: ${error instanceof Error ? error.message : String(error)}`);
+  }
+  if (json === undefined) return reject('body', 'must be a JSON value');
+  const problem = jsonTextProblem(json);
+  if (problem !== undefined) reject(`body text at /${problem.path.join('/')}`, problem.message);
+}
+
 /**
  * Every store calls this before touching storage, so a malformed commit fails with the same
  * MalformedCommitError on every backend, including the memory store tests run against.
@@ -67,6 +104,7 @@ export function assertValidCommit(commit: Commit): void {
 
   const journal = new Map<string, UnclockedJournalEntry[]>();
   for (const entry of commit.entries) {
+    assertStorable(entry);
     const entries = journal.get(entry.resource.id);
     if (entries === undefined) journal.set(entry.resource.id, [entry]);
     else entries.push(entry);
@@ -114,6 +152,8 @@ export function assertValidCommit(commit: Commit): void {
 
   const keyed = commit.idempotency;
   if (keyed === undefined) return;
+  const keyProblem = identifierProblem(keyed.key) ?? textProblem(keyed.requestHash);
+  if (keyProblem !== undefined) throw new MalformedCommitError(`The idempotency record's key or hash ${keyProblem}`);
   const created = commit.resources.find((write) => write.id === keyed.id && write.expectedVersion === null);
   if (created === undefined) {
     throw new MalformedCommitError(`Idempotency key ${keyed.key} names resource ${keyed.id}, which the commit does not create`);

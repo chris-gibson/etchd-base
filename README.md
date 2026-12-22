@@ -46,7 +46,7 @@ the journal instead.
 | `PreconditionRequiredError` | An update or delete has no usable expected version, such as a request without `If-Match` | 428 |
 | `NotFoundError` | The resource is missing, soft-deleted or belongs to another owner | 404 |
 | `ReplayedResourceGoneError` | A replayed idempotency key points at a resource that is now deleted or belongs to another owner; a `NotFoundError` | 404 |
-| `ValidationError` | The resource fails its schema | 422 |
+| `ValidationError` | The resource fails its schema, or it, its owner id or a list cursor breaks the rules under [What a resource may hold](#what-a-resource-may-hold) | 422 |
 | `InvalidIdempotencyKeyError` | An idempotency key is not a well-formed string of 1 to 255 characters with no NUL; `null` and `undefined` mean no key | 400 |
 | `IdempotencyKeyReuseError` | An idempotency key is reused with a different body or action | 422 |
 | `CommitTooLargeError` | The commit exceeds the store's limits; nothing was written | 413 |
@@ -66,6 +66,26 @@ try {
   });
 }
 ```
+
+## What a resource may hold
+
+The same rules apply on every store, so data that works on one works on all of them:
+
+- A resource is a JSON document. It is converted before it is stored, so a write returns exactly what a later
+  read will: a `Date` becomes a string and `undefined` properties are dropped. Use string dates in the type.
+- No text may contain a NUL character or a lone surrogate, object keys included.
+- An owner id is a string of 1 to 255 characters.
+- The schema runs on every write, so an update validates an already stored resource again. It must accept its
+  own output, and a transform must leave a transformed value alone; hash a password before the write, not in the schema.
+- `actor` in the write context is required. A bad `actor`, `impersonatedBy` or `correlationId` throws a
+  `TypeError` (500), since the app sets them.
+
+One store holds one kind of resource. Give each noun service its own database, or on Postgres its own schema through
+`search_path`; two sharing the same tables would read each other's resources and share a journal.
+
+Idempotency keys are shared by everyone using the service. If clients choose their own keys, prefix them with
+the caller's id, or two callers picking the same key collide and the second gets a 422. The prefix counts toward
+the 255 characters.
 
 ## Journal endpoints
 
@@ -116,7 +136,7 @@ sources as they are.
 
 ## Writing a store
 
-Implement the `Store` interface and run the conformance suite against a real backend:
+Implement the `Store` interface, call `assertValidCommit` first in `commit`, and run the conformance suite against a real backend:
 
 ```ts
 import { runStoreConformance } from 'etchd-base/conformance';

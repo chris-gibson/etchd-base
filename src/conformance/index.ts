@@ -282,6 +282,29 @@ export function runStoreConformance(options: ConformanceOptions): void {
         'a last journal entry that differs from its write',
       );
 
+      const bodies: [string, unknown][] = [
+        ['a NUL in the body', { nested: ['a\0b'] }],
+        ['a NUL in a body key', { 'a\0b': 1 }],
+        ['a lone surrogate in the body', { text: 'a\ud800b' }],
+        ['a body that is not JSON', { big: 1n }],
+      ];
+      for (const [what, body] of bodies) await rejectsAsMalformed(store, creating(resource('fresh', 'owner-a', 1, body)), what);
+      await rejectsAsMalformed(store, creating({ ...fresh, resource: undefined }), 'no body');
+      const fields: [string, Partial<StoredResource>][] = [
+        ['a NUL in the owner', { ownerId: 'a\0b' }],
+        ['an empty owner', { ownerId: '' }],
+        ['an owner too long to index', { ownerId: 'o'.repeat(256) }],
+        ['a lone surrogate in updatedBy', { updatedBy: '\udc00' }],
+        ['a time that is not ISO 8601 UTC with milliseconds', { updatedAt: '2026-03-04T05:06:07Z' }],
+      ];
+      for (const [what, change] of fields) await rejectsAsMalformed(store, creating({ ...fresh, ...change }), what);
+      await rejectsAsMalformed(
+        store,
+        { ...creating(fresh), entries: [{ ...entryFor(fresh), meta: { commitId: 'c', correlationId: 'a\0b' } }] },
+        'a NUL in the journal meta',
+      );
+      await rejectsAsMalformed(store, { ...creating(fresh), idempotency: { ...key, key: 'a\0b' } }, 'a NUL in the key');
+
       same(await store.get('fresh'), null, 'resource from the malformed commits');
       same((await store.get('existing'))?.version, 1, 'resource a malformed commit tried to update');
       same((await readAll(store)).length, 1, 'journal entries after the malformed commits');
@@ -425,6 +448,17 @@ export function runStoreConformance(options: ConformanceOptions): void {
         ['other', 'z'],
         'listByOwner of the new owner',
       );
+    });
+
+    it('keeps bodies as JSON', async () => {
+      const store = await create();
+      const body = { at: new Date(CREATED_AT), dropped: undefined, literal: '\\u0000 \\ud800' };
+      committed(await store.commit(creating(resource('json', 'owner-a', 1, body))), 'a body holding a Date');
+      for (const stored of [await store.get('json'), (await readAll(store))[0]!.resource]) {
+        const { at } = stored!.resource as { at: unknown };
+        if (typeof at !== 'string') fail(`a Date in a body should come back as a string, got ${typeof at}`);
+        same(stored!.resource, { at: CREATED_AT, literal: body.literal }, 'body');
+      }
     });
 
     it('round-trips large and unusual resources unchanged', async () => {

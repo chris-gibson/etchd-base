@@ -1,4 +1,4 @@
-export { canonicalJson, compareIds, jsonEqual, sha256Hex } from './canonical.ts';
+export { compareIds } from './canonical.ts';
 export {
   assertClocksAvailable,
   assertValidCommit,
@@ -62,4 +62,3 @@ export type {
   UnclockedJournalEntry,
   VersionConflict,
 } from './types.ts';
-export { uuidv7 } from './uuid.ts';

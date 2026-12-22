@@ -5,7 +5,8 @@ export interface SqlQueryable {
 
 /**
  * The client the Postgres store needs. Adapt any Postgres driver to it; fromPg covers node-postgres.
- * transaction must commit when fn resolves and roll back when it throws.
+ * transaction must commit when fn resolves and roll back when it throws, and must run at READ COMMITTED:
+ * a commit reads the last clock after waiting for a lock, and a stricter level would show it a stale one.
  */
 export interface SqlClient extends SqlQueryable {
   transaction<R>(fn: (tx: SqlQueryable) => Promise<R>): Promise<R>;
@@ -17,7 +18,13 @@ type PgQueryable = {
 
 /** The parts of a node-postgres Pool the adapter uses. */
 export type PgPoolLike = PgQueryable & {
-  connect(): Promise<PgQueryable & { release(destroy?: boolean | Error): void }>;
+  connect(): Promise<
+    PgQueryable & {
+      release(destroy?: boolean | Error): void;
+      on(event: 'error', listener: (error: Error) => void): unknown;
+      removeListener(event: 'error', listener: (error: Error) => void): unknown;
+    }
+  >;
 };
 
 const queryable = (target: PgQueryable): SqlQueryable => ({
@@ -32,8 +39,14 @@ export function fromPg(pool: PgPoolLike): SqlClient {
     async transaction(fn) {
       const connection = await pool.connect();
       let broken = false;
+      // The pool stops listening while a connection is checked out, and an unheard 'error' ends the
+      // process. The running query rejects too, so there is nothing more to report here.
+      const onError = () => {
+        broken = true;
+      };
+      connection.on('error', onError);
       try {
-        await connection.query('BEGIN');
+        await connection.query('BEGIN ISOLATION LEVEL READ COMMITTED');
         const result = await fn(queryable(connection));
         await connection.query('COMMIT');
         return result;
@@ -43,6 +56,7 @@ export function fromPg(pool: PgPoolLike): SqlClient {
         });
         throw error;
       } finally {
+        if (!broken) connection.removeListener('error', onError);
         connection.release(broken);
       }
     },

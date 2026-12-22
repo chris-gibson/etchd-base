@@ -11,6 +11,7 @@ export type ResourceMeta = {
 };
 
 export type StoredResource<T = unknown> = ResourceMeta & {
+  /** A JSON document. */
   resource: T;
 };
 
@@ -49,7 +50,9 @@ export type IdempotencyRecord = {
 /**
  * Every store must reject a commit that breaks these rules with MalformedCommitError, by calling
  * assertValidCommit before touching storage. Each resource's journal entries climb one version at a
- * time from its expectedVersion, and the last one equals its `next`.
+ * time from its expectedVersion, and the last one equals its `next`. Ids, owner ids and keys are 1 to 255
+ * characters, no text anywhere holds a NUL or a lone surrogate, bodies are JSON, and times are written
+ * as Date.toISOString writes them, so every backend stores and returns the same thing.
  */
 export type Commit = {
   /** One per resource, even when the resource is written several times; each needs a journal entry. */
@@ -88,7 +91,8 @@ export type PageRequest = {
 /**
  * A storage backend for one noun service. Stores know nothing about the pattern's rules:
  * the core decides what to write, and a store checks preconditions, applies each commit
- * atomically and assigns clocks. Run the conformance suite to prove a store.
+ * atomically and assigns clocks. The core never passes a read an id, owner or key holding a NUL or
+ * a lone surrogate. Run the conformance suite to prove a store.
  *
  * Clocks run from 1 to MAX_CLOCK (2^63 - 1); a store may assume every clock it is given is in
  * that range, and fails a commit that would run past it with StoreError: by calling assertClocksAvailable,
