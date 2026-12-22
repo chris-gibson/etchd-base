@@ -4,16 +4,17 @@ Run the example profile service on loopback and send real HTTP requests. A seede
 
 ## Run
 
-Use Node 26, Python 3 and the built library workspaces. It runs `examples/profile-service`, which must be installed and resolve `etchd-base` to this build. Bun is needed for `bun-sqlite`. Docker is needed for PostgreSQL and the libSQL server. Each run gets fresh local files and disposable containers. The runner prints the result for each configuration and retains evidence in a new output directory.
+Use Node 26 and Python 3. The fuzzer and `examples/profile-service` both use `etchd-base` from this checkout, which must be built, and the stores come from npm. Bun is needed for `bun-sqlite`. Docker is needed for PostgreSQL and the libSQL server. Each run gets fresh local files and disposable containers. The runner prints the result for each configuration and retains evidence in a new output directory.
 
 ```sh
 npm ci
-npm run build:all
+npm run build
 (cd examples/profile-service && npm ci)
+(cd tools/profile-store-fuzz && npm ci)
 python3 tools/profile-store-fuzz/run.py --output /tmp/profile-fuzz-001
 ```
 
-Defaults use one backend at a time, two HTTP workers, 20 requests per second, two contenders per race, and up to five direct-store proposals per second. The full matrix covers memory, PostgreSQL 17 and 18, Node SQLite, Bun SQLite, a local libSQL file and the pinned libSQL HTTP server. Use `--base` and `--service` for alternate checkouts. The manifest fingerprints the actual JS build and the service source. Per-store results include runtime and database versions and the Docker image ID where applicable.
+Defaults use one backend at a time, two HTTP workers, 20 requests per second, two contenders per race, and up to five direct-store proposals per second. The full matrix covers memory, PostgreSQL 17 and 18, Node SQLite, Bun SQLite, a local libSQL file and the pinned libSQL HTTP server. Use `--service` to run another copy of the service. The manifest fingerprints the actual JS build and the service source. Per-store results include runtime and database versions and the Docker image ID where applicable.
 
 To exercise the large workload used for the initial verification:
 
@@ -23,6 +24,8 @@ python3 tools/profile-store-fuzz/run.py --output /tmp/profile-fuzz-large \
 ```
 
 To narrow a failure, keep the seed, profile count, rounds, rate, race width and concurrency, then select a backend with `--stores libsql-server` or `--stores pg17 pg18`. The seed controls the generated values, operation mix and per-profile history. Database IDs, timestamps, interleaving, and which contender wins a race can vary. The HTTP deadline is 30 seconds. A timeout fails the run and the harness does not replay that write automatically.
+
+To test an unreleased store, run `npm pack` in its repo, then install the tarball here with `npm install --no-save <tarball>`. A linked checkout won't work, because it would load its own copy of `etchd-base`.
 
 ## Verification
 

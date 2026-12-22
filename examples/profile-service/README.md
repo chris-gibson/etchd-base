@@ -6,11 +6,10 @@ create idempotency, an atomic two-write commit, and Fetch journal endpoints. Req
 > **Before you copy this:** `POST /auth/token` is public and gives a valid token to anyone, for any identity.
 > It stands in for a real login so the example runs on its own. Replace it before anyone else can reach the service.
 
-The service has its own dependencies and is not a workspace. It uses the library from this checkout, so build
-that first, then run these from this directory:
+The service uses `etchd-base` from this checkout and `etchd-postgres` from npm. Build the library first, then run these from this directory:
 
 ```sh
-(cd ../.. && npm ci && npm run build:all)
+(cd ../.. && npm ci && npm run build)
 npm ci
 npm run build
 npm run typecheck

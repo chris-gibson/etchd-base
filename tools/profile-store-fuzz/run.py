@@ -52,7 +52,6 @@ def provision(store, containers):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument('--base', type=Path, default=HERE.parents[1])
     p.add_argument('--service', type=Path)
     p.add_argument('--output', type=Path, required=True)
     p.add_argument('--seed', type=int, default=19770329)
@@ -71,7 +70,7 @@ def main():
         p.error('Rate must be nonnegative and race width at least two')
     if len(set(a.stores)) != len(a.stores):
         p.error('Duplicate stores')
-    base = a.base.resolve()
+    base = HERE.parents[1]
     service = (a.service or base / 'examples/profile-service').resolve()
     a.output = a.output.resolve()
     a.output.mkdir(parents=True, exist_ok=False)
@@ -82,8 +81,8 @@ def main():
             h.update(str(path.relative_to(root)).encode() + b'\0' + path.read_bytes() + b'\0')
         return h.hexdigest()
 
-    library_files = [file for dist in [base/'dist', base/'stores/etchd-postgres/dist',
-                     base/'stores/etchd-sqlite-libsql/dist'] for file in dist.rglob('*.js')]
+    library_files = [file for dist in [base/'dist', HERE/'node_modules/etchd-postgres/dist',
+                     HERE/'node_modules/etchd-sqlite-libsql/dist'] for file in dist.rglob('*.js')]
     manifest = {'seed': a.seed, 'profiles': a.profiles, 'rounds': a.rounds, 'stores': a.stores,
                 'concurrency': a.concurrency, 'jobs': a.jobs, 'contractSteps': a.contract_steps,
                 'requestsPerSecond': a.rate, 'raceWidth': a.race_width,
@@ -97,7 +96,7 @@ def main():
         containers = []
         try:
             with tempfile.TemporaryDirectory(prefix='etchd-fuzz-') as data:
-                env = dict(os.environ, BASE_DIR=str(base), SERVICE_DIR=str(service), RUN_DIR=data,
+                env = dict(os.environ, SERVICE_DIR=str(service), RUN_DIR=data,
                            STORE=store, STORE_URL='', IMAGE_ID='', RESULT_DIR=str(result),
                            FUZZ_SECRET=secrets.token_hex(32), NODE_BIN=shutil.which('node') or 'node')
                 if store.startswith('pg') or store == 'libsql-server':
