@@ -124,6 +124,8 @@ mounts in any framework that can hand over a `Request`:
 | `.` | `etchd-base` | Types, the core, the memory store, the journal handler, and the conformance suite (`etchd-base/conformance`) |
 | `stores/etchd-postgres` | `etchd-postgres` | The Postgres store |
 | `stores/etchd-sqlite-libsql` | `etchd-sqlite-libsql` | The SQLite and libSQL stores: `node:sqlite`, `bun:sqlite`, libSQL files, libSQL servers and Turso |
+| `examples/profile-service` | Not published | A Hono service built on the library |
+| `tools/profile-store-fuzz` | Not published | A fuzzer that runs the example service against every store |
 
 The store packages live in this repo only during early development, so a change to the store interface
 and the matching store fixes land together. Once the interface is final, each store moves to its own
