@@ -1,0 +1,18 @@
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: etchd
+      POSTGRES_PASSWORD: etchd
+      POSTGRES_DB: profiles
+    ports:
+      - '127.0.0.1:5432:5432'
+    volumes:
+      - profiles-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U etchd -d profiles']
+      interval: 2s
+      timeout: 5s
+      retries: 20
+volumes:
+  profiles-data:
