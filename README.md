@@ -26,7 +26,16 @@ await profiles.update(ownerId, created.id, {
 });
 ```
 
-Writes return the stored resource. Ids are always generated UUIDv7 GUIDs.
+Writes return the stored resource.
+
+`create` generates a UUIDv7 id unless you pass one, for a resource that shares its id with something else:
+
+```ts
+await profiles.create(body, { id: identityId });
+```
+
+An id follows the same rules as an owner id. Creating one that is taken throws `VersionConflictError`, whoever owns
+it and even if it was deleted, so choose the id in the service rather than accepting any id a client sends.
 
 ## Owners and authorization
 
@@ -40,15 +49,18 @@ answers 403 itself. Check the caller before calling them. Each result carries it
 can read by id and then update or delete with that owner. Reading every change across owners goes through
 the journal instead.
 
+`listByOwner(ownerId, { limit, after })` returns a page and a `next` cursor, which is null on the last page. `limit`
+is required. Pass `limit: 'all'` to load everything an owner has at once, where you know that stays small.
+
 | Error | When | `httpStatusOf` |
 | --- | --- | --- |
-| `VersionConflictError` | The expected version is stale, or the resource changed since it was read | 409 |
+| `VersionConflictError` | The expected version is stale, the resource changed since it was read, or a create names an id that is taken | 409 |
 | `PreconditionRequiredError` | An update or delete has no usable expected version, such as a request without `If-Match` | 428 |
 | `NotFoundError` | The resource is missing, soft-deleted or belongs to another owner | 404 |
 | `ReplayedResourceGoneError` | A replayed idempotency key points at a resource that is now deleted or belongs to another owner; a `NotFoundError` | 404 |
-| `ValidationError` | The resource fails its schema, or it, its owner id or a list cursor breaks the rules under [What a resource may hold](#what-a-resource-may-hold) | 422 |
+| `ValidationError` | The resource fails its schema, or it, its id, its owner id or a list cursor breaks the rules under [What a resource may hold](#what-a-resource-may-hold) | 422 |
 | `InvalidIdempotencyKeyError` | An idempotency key is not a well-formed string of 1 to 255 characters with no NUL; `null` and `undefined` mean no key | 400 |
-| `IdempotencyKeyReuseError` | An idempotency key is reused with a different body or action | 422 |
+| `IdempotencyKeyReuseError` | An idempotency key is reused with a different body, action or id | 422 |
 | `CommitTooLargeError` | The commit exceeds the store's limits; nothing was written | 413 |
 | `StoreError` | The store failed; the write may or may not have been committed | 503 |
 | `MissingWriteContextError` | A write ran outside `writeContext.run` | 500 |
@@ -74,7 +86,7 @@ The same rules apply on every store, so data that works on one works on all of t
 - A resource is a JSON document. It is converted before it is stored, so a write returns exactly what a later
   read will: a `Date` becomes a string and `undefined` properties are dropped. Use string dates in the type.
 - No text may contain a NUL character or a lone surrogate, object keys included.
-- An owner id is a string of 1 to 255 characters.
+- An id or owner id is a string of 1 to 255 characters.
 - The schema runs on every write, so an update validates an already stored resource again. It must accept its
   own output, and a transform must leave a transformed value alone; hash a password before the write, not in the schema.
 - `actor` in the write context is required. A bad `actor`, `impersonatedBy` or `correlationId` throws a

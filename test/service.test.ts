@@ -65,6 +65,98 @@ describe('create', () => {
   });
 });
 
+describe('create with an id', () => {
+  const email = (value: string) => (p: typeof alice) => ({ ...p, email: value });
+
+  it('uses the id, and refuses one that is taken by anyone or was deleted', async () => {
+    const { store, profiles } = setup();
+    const created = await as('alice', () => profiles.create(alice, { id: 'alice' }));
+    expect(created).toMatchObject({ id: 'alice', ownerId: 'alice', version: 1 });
+    expect(await profiles.get('alice', 'alice')).toEqual(created);
+
+    const taken = { name: 'VersionConflictError', id: 'alice', expected: null };
+    const bob = { identityId: 'bob', email: 'bob@example.com' };
+    await expect(as('bob', () => profiles.create(bob, { id: 'alice' }))).rejects.toMatchObject(taken);
+    await as('alice', () => profiles.delete('alice', 'alice', { expectedVersion: 1 }));
+    await expect(as('alice', () => profiles.create(alice, { id: 'alice' }))).rejects.toMatchObject(taken);
+    expect(await journalOf(store)).toHaveLength(2);
+  });
+
+  it('rejects an id no store could hold', async () => {
+    const { store, profiles } = setup();
+    for (const id of ['', 'a\0', '\ud800', 'i'.repeat(256), null, 5]) {
+      await expect(as('alice', () => profiles.create(alice, { id: id as string }))).rejects.toBeInstanceOf(ValidationError);
+    }
+    expect(await journalOf(store)).toEqual([]);
+  });
+
+  it('can be updated later in the same commit, but not created twice or over an existing resource', async () => {
+    const { store, profiles } = setup();
+    const written = await as('alice', () =>
+      profiles.commit((tx) => {
+        tx.create(alice, { id: 'alice' });
+        tx.update('alice', 'alice', { expectedVersion: 1, mutate: email('new@example.com') });
+      }),
+    );
+    expect(written.map((stored) => [stored.id, stored.version])).toEqual([['alice', 1], ['alice', 2]]);
+
+    const conflicts: Parameters<typeof profiles.commit>[0][] = [
+      (tx) => {
+        tx.create(alice, { id: 'twice' });
+        tx.create(alice, { id: 'twice' });
+      },
+      (tx) => {
+        tx.update('alice', 'alice', { expectedVersion: 2, mutate: email('newer@example.com') });
+        tx.create(alice, { id: 'alice' });
+      },
+      (tx) => {
+        tx.create(alice, { id: 'alice' });
+        tx.update('alice', 'alice', { expectedVersion: 1, mutate: email('newer@example.com') });
+      },
+    ];
+    for (const record of conflicts) {
+      await expect(as('alice', () => profiles.commit(record))).rejects.toMatchObject({
+        name: 'VersionConflictError',
+        expected: null,
+      });
+    }
+    expect(await journalOf(store)).toHaveLength(2);
+  });
+
+  it('replays a keyed create, and treats another id as a different request', async () => {
+    const { profiles } = setup();
+    const options = { id: 'alice', idempotencyKey: 'key-1' };
+    const first = await as('alice', () => profiles.create(alice, options));
+    expect(await as('alice', () => profiles.create(alice, options))).toEqual(first);
+    for (const id of ['other', undefined]) {
+      await expect(as('alice', () => profiles.create(alice, { ...options, id }))).rejects.toBeInstanceOf(
+        IdempotencyKeyReuseError,
+      );
+    }
+  });
+
+  it('replays when a concurrent copy of the same keyed create wins', async () => {
+    const base = setup();
+    const options = { id: 'alice', idempotencyKey: 'race' };
+    let winner: unknown;
+    const { profiles } = setup(
+      intercepting(base.store, async () => {
+        winner = await as('alice', () => base.profiles.create(alice, options));
+      }),
+    );
+    expect(await as('alice', () => profiles.create(alice, options))).toEqual(winner);
+    expect(await journalOf(base.store)).toHaveLength(1);
+  });
+
+  it('reports the taken id when the key was never used', async () => {
+    const { profiles } = setup();
+    await as('alice', () => profiles.create(alice, { id: 'alice' }));
+    await expect(
+      as('alice', () => profiles.create(alice, { id: 'alice', idempotencyKey: 'fresh' })),
+    ).rejects.toBeInstanceOf(VersionConflictError);
+  });
+});
+
 describe('what a resource may hold', () => {
   const anything = defineResource<Record<string, unknown>>({ ownerId: (body) => body.owner as string });
   const open = (store?: Store) => {
@@ -132,8 +224,8 @@ describe('what a resource may hold', () => {
     expect(await things.get('a', '\0')).toBeNull();
     expect(await things.getById('\0')).toBeNull();
     expect(await things.getMany(['\0'])).toEqual([]);
-    expect(await things.listByOwner('\0')).toEqual({ items: [], next: null });
-    await expect(things.listByOwner('a', { after: '\0' })).rejects.toBeInstanceOf(ValidationError);
+    expect(await things.listByOwner('\0', { limit: 'all' })).toEqual({ items: [], next: null });
+    await expect(things.listByOwner('a', { after: '\0', limit: 'all' })).rejects.toBeInstanceOf(ValidationError);
     await expect(
       as('a', () => things.update('a', '\0', { expectedVersion: 1, mutate: (b) => b })),
     ).rejects.toBeInstanceOf(NotFoundError);
@@ -398,7 +490,7 @@ describe('delete', () => {
     const deleted = await as('alice', () => profiles.delete('alice', created.id, { expectedVersion: 1 }));
 
     expect(deleted).toMatchObject({ version: 2, deleted: true, action: 'DELETED', resource: alice });
-    expect((await profiles.listByOwner('alice')).items).toEqual([]);
+    expect((await profiles.listByOwner('alice', { limit: 'all' })).items).toEqual([]);
     expect((await journalOf(store)).map((entry) => entry.resource.action)).toEqual(['CREATED', 'DELETED']);
   });
 });
@@ -451,7 +543,7 @@ describe('commit', () => {
       ),
     ).rejects.toBeInstanceOf(VersionConflictError);
     expect(await journalOf(store)).toHaveLength(1);
-    expect((await profiles.listByOwner('carol')).items).toEqual([]);
+    expect((await profiles.listByOwner('carol', { limit: 'all' })).items).toEqual([]);
   });
 
   it('rejects an async callback and a transaction used after the commit', async () => {
@@ -513,14 +605,21 @@ describe('commit', () => {
 });
 
 describe('listByOwner', () => {
-  it('returns every resource with no paging, and a cursor when paging', async () => {
+  it('returns every resource when asked for all, and a cursor when paging', async () => {
     const { profiles } = setup();
     const created = [];
     for (let i = 0; i < 3; i++) created.push(await as('alice', () => profiles.create(alice)));
     const [a, b, c] = created.map((stored) => stored.id).sort(compareIds);
 
-    expect(await profiles.listByOwner('alice')).toMatchObject({ items: [{ id: a }, { id: b }, { id: c }], next: null });
-    for (const limit of [0, 1.5, 1e300, 2 ** 63, Number.MAX_SAFE_INTEGER]) {
+    expect(await profiles.listByOwner('alice', { limit: 'all' })).toMatchObject({
+      items: [{ id: a }, { id: b }, { id: c }],
+      next: null,
+    });
+    expect(await profiles.listByOwner('alice', { after: a, limit: 'all' })).toMatchObject({
+      items: [{ id: b }, { id: c }],
+      next: null,
+    });
+    for (const limit of [undefined as unknown as number, 0, 1.5, 1e300, 2 ** 63, Number.MAX_SAFE_INTEGER]) {
       await expect(profiles.listByOwner('alice', { limit })).rejects.toThrow(RangeError);
     }
     expect((await profiles.listByOwner('alice', { limit: Number.MAX_SAFE_INTEGER - 1 })).items).toHaveLength(3);
