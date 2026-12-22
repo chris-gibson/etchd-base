@@ -16,9 +16,6 @@
     "url": "git+https://github.com/chris-gibson/etchd-base.git"
   },
   "type": "module",
-  "workspaces": [
-    "stores/*"
-  ],
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
@@ -37,10 +34,7 @@
     "prepack": "npm run build",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "build:all": "npm run build && npm run build --workspaces",
-    "typecheck:all": "npm run typecheck && npm run typecheck --workspaces",
-    "test:all": "npm run build && npm test && npm test --workspaces",
-    "test:packages": "tools/check-packages.sh"
+    "test:package": "tools/check-package.sh"
   },
   "engines": {
     "node": ">=26"

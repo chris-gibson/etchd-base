@@ -128,31 +128,27 @@ mounts in any framework that can hand over a `Request`:
 | Path | Package | Holds |
 | --- | --- | --- |
 | `.` | `etchd-base` | Types, the core, the memory store, the journal handler, and the conformance suite (`etchd-base/conformance`) |
-| `stores/etchd-postgres` | `etchd-postgres` | The Postgres store |
-| `stores/etchd-sqlite-libsql` | `etchd-sqlite-libsql` | The SQLite and libSQL stores: `node:sqlite`, `bun:sqlite`, libSQL files, libSQL servers and Turso |
 | `examples/profile-service` | Not published | A Hono service built on the library |
 | `tools/profile-store-fuzz` | Not published | A fuzzer that runs the example service against every store |
 
-The store packages live in this repo only during early development, so a change to the store interface
-and the matching store fixes land together. Once the interface is final, each store moves to its own
-repo and this repo keeps only `etchd-base`.
+The database stores have their own repos and packages:
+
+| Package | Holds |
+| --- | --- |
+| [`etchd-postgres`](https://github.com/chris-gibson/etchd-postgres) | The Postgres store |
+| [`etchd-sqlite-libsql`](https://github.com/chris-gibson/etchd-sqlite-libsql) | The SQLite and libSQL stores: `node:sqlite`, `bun:sqlite`, libSQL files, libSQL servers and Turso |
 
 ## Development
 
-Targets Node 26, the current LTS (Bun works too). The Postgres and libSQL server tests need Docker.
+Targets Node 26, the current LTS (Bun works too).
 
 ```sh
 npm install
-npm test            # etchd-base only
-npm run test:all    # build, then test every package
-npm run test:packages    # install the packed packages into an empty project and test them there
+npm test
+npm run test:package    # install the packed package into an empty project and test it there
 ```
 
-CI also runs the Bun and libSQL server tests, the example service, and a short fuzz of every store.
-
-The `etchd-postgres` tests start a throwaway Postgres 17 container, run against it and remove it, even
-when tests fail. Set `ETCHD_TEST_DATABASE_URL` to use an existing database instead; the tests drop and
-recreate the "Resources", "Journal" and "IdempotentResources" tables in it.
+CI also tests the example service and runs a short fuzz of every published store against this checkout.
 
 Imports name `.ts` files directly. `tsc` rewrites them to `.js` in `dist`, and Node and Bun can run the
 sources as they are.

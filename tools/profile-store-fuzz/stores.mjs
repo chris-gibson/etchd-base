@@ -1,33 +1,29 @@
-import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
 import { join } from 'node:path';
-import { realpathSync } from 'node:fs';
 
-const { BASE_DIR, STORE, STORE_URL, RUN_DIR } = process.env;
-const baseRequire = createRequire(join(BASE_DIR, 'package.json'));
-const load = (name) => import(pathToFileURL(baseRequire.resolve(name)));
+const { STORE, STORE_URL, RUN_DIR } = process.env;
+
 export async function openStore() {
   let store,
     closeDatabase = () => {},
     version;
   if (STORE === 'memory') {
-    store = (await load('etchd-base')).createMemoryStore();
+    store = (await import('etchd-base')).createMemoryStore();
     version = 'in-process';
   } else if (STORE.startsWith('pg')) {
-    const { default: pg } = await load('pg');
-    const { fromPg, createPostgresStore } = await load('etchd-postgres');
+    const { default: pg } = await import('pg');
+    const { fromPg, createPostgresStore } = await import('etchd-postgres');
     const pool = new pg.Pool({ connectionString: STORE_URL });
     version = (await pool.query('show server_version')).rows[0].server_version;
     if (!version.startsWith(STORE.slice(2) + '.')) throw new Error('Unexpected Postgres version: ' + version);
     store = await createPostgresStore(fromPg(pool));
     closeDatabase = () => pool.end();
   } else {
-    const { fromLibsql, fromNodeSqlite, fromBunSqlite, createSqliteStore } =
-      await load('etchd-sqlite-libsql');
+    const { fromLibsql, fromNodeSqlite, fromBunSqlite, createSqliteStore } = await import('etchd-sqlite-libsql');
     const filename = join(RUN_DIR, 'profiles.sqlite');
     let client;
     if (STORE.startsWith('libsql')) {
-      const { createClient } = await load('@libsql/client');
+      const { createClient } = await import('@libsql/client');
       const db = createClient({ url: STORE_URL || pathToFileURL(filename).href });
       client = fromLibsql(db);
       closeDatabase = () => db.close();
