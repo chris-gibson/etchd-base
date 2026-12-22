@@ -1,6 +1,12 @@
 # etchd-base
 A typescript implementation of a journaled microservice framework
 
+```sh
+npm install etchd-base
+```
+
+Needs Node 26 or later.
+
 Service code writes resources. Every write appends a journal entry in the same atomic commit, so no
 endpoint ever writes a journal entry by hand, and other services read the journal at their own pace.
 
@@ -150,6 +156,14 @@ recreate the "Resources", "Journal" and "IdempotentResources" tables in it.
 
 Imports name `.ts` files directly. `tsc` rewrites them to `.js` in `dist`, and Node and Bun can run the
 sources as they are.
+
+## Releasing
+
+1. In a PR, set the new version with `npm version <version> --no-git-tag-version`, and merge it.
+2. Tag that commit on `main` as `v<version>` and push the tag. CI runs again, then the package is staged on npm.
+3. Approve the staged version on npmjs.com. Nothing is public until then.
+
+GitHub signs in to npm as a trusted publisher, so there is no npm token to store.
 
 ## Writing a store
 
