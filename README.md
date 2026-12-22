@@ -163,6 +163,9 @@ sources as they are.
 2. Tag that commit on `main` as `v<version>` and push the tag. CI runs again, then the package is staged on npm.
 3. Approve the staged version on npmjs.com. Nothing is public until then.
 
+For a prerelease, use a version such as `0.2.0-beta.1`. It is staged under the `next` tag, so only people who run
+`npm install etchd-base@next` get it.
+
 GitHub signs in to npm as a trusted publisher, so there is no npm token to store.
 
 ## Writing a store
