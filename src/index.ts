@@ -1,4 +1,12 @@
-export { canonicalJson, compareIds, jsonEqual, sha256Hex } from './canonical.ts';
+export { compareIds } from './canonical.ts';
+export {
+  assertClocksAvailable,
+  assertValidCommit,
+  journalReadProblem,
+  limitProblem,
+  MAX_CLOCK,
+  outOfClocksError,
+} from './commit.ts';
 export { type WriteContext, writeContext } from './context.ts';
 export {
   CommitTooLargeError,
@@ -6,6 +14,7 @@ export {
   httpStatusOf,
   IdempotencyKeyReuseError,
   InvalidIdempotencyKeyError,
+  MalformedCommitError,
   MissingWriteContextError,
   NotFoundError,
   PreconditionRequiredError,
@@ -22,7 +31,7 @@ export {
   type SerializedJournalEntry,
   serializeJournalEntry,
 } from './journal-handler.ts';
-export { createMemoryStore } from './memory-store.ts';
+export { createMemoryStore, type MemoryStoreOptions } from './memory-store.ts';
 export { defineResource, type ResourceDefinition } from './resource.ts';
 export {
   CREATED,
@@ -53,4 +62,3 @@ export type {
   UnclockedJournalEntry,
   VersionConflict,
 } from './types.ts';
-export { uuidv7 } from './uuid.ts';

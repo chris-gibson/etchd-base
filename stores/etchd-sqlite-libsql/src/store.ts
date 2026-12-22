@@ -3,7 +3,9 @@ import {
   type StoredResource,
   type JournalEntry,
   type CommitResult,
-  StoreError,
+  assertValidCommit,
+  MAX_CLOCK,
+  outOfClocksError,
   CommitTooLargeError,
 } from 'etchd-base';
 import { BatchRejected, type BatchClient, type SqlStatement } from './client.ts';
@@ -100,7 +102,7 @@ export async function createSqliteStore(client: BatchClient, options: SqliteStor
         : null;
     },
     async commit(commit): Promise<CommitResult> {
-      if (!commit.entries.length) throw new StoreError('A commit needs at least one journal entry');
+      assertValidCommit(commit);
       const statements: SqlStatement[] = [];
       const conflicts = new Map<number, VersionGuard | { kind: 'idempotency'; key: string }>();
       // Every precondition becomes a CommitGuard insert, so only a guard's CHECK failure means a conflict.
@@ -135,15 +137,19 @@ export async function createSqliteStore(client: BatchClient, options: SqliteStor
       }
       if (commit.idempotency) {
         const k = commit.idempotency;
-        const e = commit.entries.find((e) => e.resource.id === k.id);
-        if (!e)
-          throw new StoreError(`Idempotency key ${k.key} names resource ${k.id}, which the commit does not write`);
+        const e = commit.entries.find((e) => e.resource.id === k.id)!;
         statements.push({
           sql: 'insert into "IdempotentResources" (idempotency_key, resource_id, owner_id, request_hash, created_at) values (?, ?, ?, ?, ?) on conflict do nothing',
           args: [k.key, k.id, k.ownerId, k.requestHash, e.createdAt],
         });
         guard({ kind: 'idempotency', key: k.key });
       }
+      // Checked inside the batch, against the clock the journal inserts will actually build on.
+      const clocksGuard = statements.length;
+      statements.push({
+        sql: 'insert into "CommitGuard" (ok) select 0 where (select coalesce(max(clock), 0) from "Journal") > cast(? as integer)',
+        args: [(MAX_CLOCK - BigInt(commit.entries.length)).toString()],
+      });
       const journalStart = statements.length;
       for (const e of commit.entries)
         statements.push({
@@ -165,6 +171,7 @@ export async function createSqliteStore(client: BatchClient, options: SqliteStor
           };
         } catch (error) {
           if (!(error instanceof BatchRejected)) throw error;
+          if (error.statementIndex === clocksGuard) throw outOfClocksError();
           const conflict = conflicts.get(error.statementIndex);
           if (!conflict) throw error.cause ?? error;
           if (conflict.kind === 'idempotency') return { ok: false, conflict };

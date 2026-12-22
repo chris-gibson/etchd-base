@@ -52,7 +52,9 @@ const store = await createPostgresStore(client, { createSchema: false });
 ## Other drivers
 
 Write an adapter that satisfies `SqlClient`: `query(sql, params)` returns rows, and
-`transaction(fn)` commits when `fn` resolves and rolls back when it throws.
+`transaction(fn)` commits when `fn` resolves and rolls back when it throws. It must run at `READ COMMITTED`,
+whatever the database's default: a commit reads the last clock after waiting for a lock, and a stricter level
+would show it a stale one.
 
 ## Tests
 

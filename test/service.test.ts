@@ -13,7 +13,7 @@ import {
 import { defineResource } from '../src/resource.ts';
 import { createNounService } from '../src/service.ts';
 import type { Commit, Store } from '../src/types.ts';
-import { as, FIXED_NOW, intercepting, journalOf, setup } from './fixtures.ts';
+import { as, FIXED_NOW, intercepting, journalOf, profile, setup } from './fixtures.ts';
 
 const alice = { identityId: 'alice', email: 'alice@example.com' };
 
@@ -62,6 +62,179 @@ describe('create', () => {
     await expect(
       as('alice', () => profiles.create(alice, { action: 'TYPO' as 'EMAIL_UPDATED' })),
     ).rejects.toThrow(/Unknown action TYPO/);
+  });
+});
+
+describe('create with an id', () => {
+  const email = (value: string) => (p: typeof alice) => ({ ...p, email: value });
+
+  it('uses the id, and refuses one that is taken by anyone or was deleted', async () => {
+    const { store, profiles } = setup();
+    const created = await as('alice', () => profiles.create(alice, { id: 'alice' }));
+    expect(created).toMatchObject({ id: 'alice', ownerId: 'alice', version: 1 });
+    expect(await profiles.get('alice', 'alice')).toEqual(created);
+
+    const taken = { name: 'VersionConflictError', id: 'alice', expected: null };
+    const bob = { identityId: 'bob', email: 'bob@example.com' };
+    await expect(as('bob', () => profiles.create(bob, { id: 'alice' }))).rejects.toMatchObject(taken);
+    await as('alice', () => profiles.delete('alice', 'alice', { expectedVersion: 1 }));
+    await expect(as('alice', () => profiles.create(alice, { id: 'alice' }))).rejects.toMatchObject(taken);
+    expect(await journalOf(store)).toHaveLength(2);
+  });
+
+  it('rejects an id no store could hold', async () => {
+    const { store, profiles } = setup();
+    for (const id of ['', 'a\0', '\ud800', 'i'.repeat(256), null, 5]) {
+      await expect(as('alice', () => profiles.create(alice, { id: id as string }))).rejects.toBeInstanceOf(ValidationError);
+    }
+    expect(await journalOf(store)).toEqual([]);
+  });
+
+  it('can be updated later in the same commit, but not created twice or over an existing resource', async () => {
+    const { store, profiles } = setup();
+    const written = await as('alice', () =>
+      profiles.commit((tx) => {
+        tx.create(alice, { id: 'alice' });
+        tx.update('alice', 'alice', { expectedVersion: 1, mutate: email('new@example.com') });
+      }),
+    );
+    expect(written.map((stored) => [stored.id, stored.version])).toEqual([['alice', 1], ['alice', 2]]);
+
+    const conflicts: Parameters<typeof profiles.commit>[0][] = [
+      (tx) => {
+        tx.create(alice, { id: 'twice' });
+        tx.create(alice, { id: 'twice' });
+      },
+      (tx) => {
+        tx.update('alice', 'alice', { expectedVersion: 2, mutate: email('newer@example.com') });
+        tx.create(alice, { id: 'alice' });
+      },
+      (tx) => {
+        tx.create(alice, { id: 'alice' });
+        tx.update('alice', 'alice', { expectedVersion: 1, mutate: email('newer@example.com') });
+      },
+    ];
+    for (const record of conflicts) {
+      await expect(as('alice', () => profiles.commit(record))).rejects.toMatchObject({
+        name: 'VersionConflictError',
+        expected: null,
+      });
+    }
+    expect(await journalOf(store)).toHaveLength(2);
+  });
+
+  it('replays a keyed create, and treats another id as a different request', async () => {
+    const { profiles } = setup();
+    const options = { id: 'alice', idempotencyKey: 'key-1' };
+    const first = await as('alice', () => profiles.create(alice, options));
+    expect(await as('alice', () => profiles.create(alice, options))).toEqual(first);
+    for (const id of ['other', undefined]) {
+      await expect(as('alice', () => profiles.create(alice, { ...options, id }))).rejects.toBeInstanceOf(
+        IdempotencyKeyReuseError,
+      );
+    }
+  });
+
+  it('replays when a concurrent copy of the same keyed create wins', async () => {
+    const base = setup();
+    const options = { id: 'alice', idempotencyKey: 'race' };
+    let winner: unknown;
+    const { profiles } = setup(
+      intercepting(base.store, async () => {
+        winner = await as('alice', () => base.profiles.create(alice, options));
+      }),
+    );
+    expect(await as('alice', () => profiles.create(alice, options))).toEqual(winner);
+    expect(await journalOf(base.store)).toHaveLength(1);
+  });
+
+  it('reports the taken id when the key was never used', async () => {
+    const { profiles } = setup();
+    await as('alice', () => profiles.create(alice, { id: 'alice' }));
+    await expect(
+      as('alice', () => profiles.create(alice, { id: 'alice', idempotencyKey: 'fresh' })),
+    ).rejects.toBeInstanceOf(VersionConflictError);
+  });
+});
+
+describe('what a resource may hold', () => {
+  const anything = defineResource<Record<string, unknown>>({ ownerId: (body) => body.owner as string });
+  const open = (store?: Store) => {
+    const base = setup(store);
+    return { store: base.store, things: createNounService({ store: base.store, resource: anything }) };
+  };
+
+  it('rejects text some stores cannot hold, naming where it is', async () => {
+    const { store, things } = open();
+    const cases: [Record<string, unknown>, (string | number)[]][] = [
+      [{ owner: 'a', list: ['ok', { note: 'nul\0' }] }, ['list', 1, 'note']],
+      [{ owner: 'a', note: 'lone\ud800' }, ['note']],
+      [{ owner: 'a', inner: { 'key\0': 1 } }, ['inner']],
+    ];
+    for (const [body, path] of cases) {
+      const error = await as('a', () => things.create(body)).catch((e) => e);
+      expect(error).toBeInstanceOf(ValidationError);
+      expect(error.issues[0].path).toEqual(path);
+    }
+    const literal = await as('a', () => things.create({ owner: 'a', note: '\\u0000 \\ud800 😀' }));
+    expect(literal.resource.note).toBe('\\u0000 \\ud800 😀');
+    await expect(
+      as('a', () => things.update('a', literal.id, { expectedVersion: 1, mutate: (b) => ({ ...b, note: '\0' }) })),
+    ).rejects.toBeInstanceOf(ValidationError);
+    expect(await journalOf(store)).toHaveLength(1);
+  });
+
+  it('rejects an owner that is missing, not a string, unstorable or too long', async () => {
+    const { store, things } = open();
+    for (const owner of [undefined, null, 5, '', 'a\0', 'o'.repeat(256)]) {
+      await expect(as('a', () => things.create({ owner }))).rejects.toBeInstanceOf(ValidationError);
+    }
+    expect(await journalOf(store)).toEqual([]);
+  });
+
+  it('returns a write as a later read will', async () => {
+    const { things } = open();
+    const created = await as('a', () => things.create({ owner: 'a', at: FIXED_NOW, gone: undefined }));
+    expect(created.resource).toStrictEqual({ owner: 'a', at: FIXED_NOW.toISOString() });
+    expect(await things.get('a', created.id)).toStrictEqual(created);
+  });
+
+  it('refuses a write context with no usable actor', async () => {
+    const { store, things } = open();
+    for (const actor of [undefined, '', 'a\0'] as string[]) {
+      await expect(as({ actor }, () => things.create({ owner: 'a' }))).rejects.toThrow(/writeContext actor/);
+    }
+    await expect(as({ actor: 'a', correlationId: 'c\0' }, () => things.create({ owner: 'a' }))).rejects.toThrow(
+      /writeContext correlationId/,
+    );
+    expect(await journalOf(store)).toEqual([]);
+  });
+
+  it('never hands a store an id it cannot look up', async () => {
+    const { store } = setup();
+    const strict = (value: string) => {
+      if (value.includes('\0')) throw new Error('invalid byte sequence');
+    };
+    const { things } = open({
+      ...store,
+      get: (id) => (strict(id), store.get(id)),
+      getMany: (ids) => (ids.forEach(strict), store.getMany(ids)),
+      listByOwner: (owner, page) => (strict(owner), strict(page?.after ?? ''), store.listByOwner(owner, page)),
+    });
+    expect(await things.get('a', '\0')).toBeNull();
+    expect(await things.getById('\0')).toBeNull();
+    expect(await things.getMany(['\0'])).toEqual([]);
+    expect(await things.listByOwner('\0', { limit: 'all' })).toEqual({ items: [], next: null });
+    await expect(things.listByOwner('a', { after: '\0', limit: 'all' })).rejects.toBeInstanceOf(ValidationError);
+    await expect(
+      as('a', () => things.update('a', '\0', { expectedVersion: 1, mutate: (b) => b })),
+    ).rejects.toBeInstanceOf(NotFoundError);
+  });
+
+  it('refuses to declare a built-in or unusable action', () => {
+    for (const action of ['DELETED', 'CREATED', '', 'A\0']) {
+      expect(() => defineResource<object>({ ownerId: () => 'a', actions: [action] })).toThrow(TypeError);
+    }
   });
 });
 
@@ -317,7 +490,7 @@ describe('delete', () => {
     const deleted = await as('alice', () => profiles.delete('alice', created.id, { expectedVersion: 1 }));
 
     expect(deleted).toMatchObject({ version: 2, deleted: true, action: 'DELETED', resource: alice });
-    expect((await profiles.listByOwner('alice')).items).toEqual([]);
+    expect((await profiles.listByOwner('alice', { limit: 'all' })).items).toEqual([]);
     expect((await journalOf(store)).map((entry) => entry.resource.action)).toEqual(['CREATED', 'DELETED']);
   });
 });
@@ -370,7 +543,7 @@ describe('commit', () => {
       ),
     ).rejects.toBeInstanceOf(VersionConflictError);
     expect(await journalOf(store)).toHaveLength(1);
-    expect((await profiles.listByOwner('carol')).items).toEqual([]);
+    expect((await profiles.listByOwner('carol', { limit: 'all' })).items).toEqual([]);
   });
 
   it('rejects an async callback and a transaction used after the commit', async () => {
@@ -432,13 +605,24 @@ describe('commit', () => {
 });
 
 describe('listByOwner', () => {
-  it('returns every resource with no paging, and a cursor when paging', async () => {
+  it('returns every resource when asked for all, and a cursor when paging', async () => {
     const { profiles } = setup();
     const created = [];
     for (let i = 0; i < 3; i++) created.push(await as('alice', () => profiles.create(alice)));
     const [a, b, c] = created.map((stored) => stored.id).sort(compareIds);
 
-    expect(await profiles.listByOwner('alice')).toMatchObject({ items: [{ id: a }, { id: b }, { id: c }], next: null });
+    expect(await profiles.listByOwner('alice', { limit: 'all' })).toMatchObject({
+      items: [{ id: a }, { id: b }, { id: c }],
+      next: null,
+    });
+    expect(await profiles.listByOwner('alice', { after: a, limit: 'all' })).toMatchObject({
+      items: [{ id: b }, { id: c }],
+      next: null,
+    });
+    for (const limit of [undefined as unknown as number, 0, 1.5, 1e300, 2 ** 63, Number.MAX_SAFE_INTEGER]) {
+      await expect(profiles.listByOwner('alice', { limit })).rejects.toThrow(RangeError);
+    }
+    expect((await profiles.listByOwner('alice', { limit: Number.MAX_SAFE_INTEGER - 1 })).items).toHaveLength(3);
 
     const first = await profiles.listByOwner('alice', { limit: 2 });
     expect(first).toMatchObject({ items: [{ id: a }, { id: b }], next: b });
@@ -469,5 +653,28 @@ describe('machine-level reads', () => {
     const found = await profiles.getMany([b.id, 'missing', a.id, gone.id, b.id]);
     expect(found.map((stored) => [stored.id, stored.ownerId])).toEqual([[b.id, 'bob'], [a.id, 'alice']]);
     expect(await profiles.getMany([])).toEqual([]);
+  });
+});
+
+describe('readJournal', () => {
+  it('rejects a limit or clock the store contract does not allow', async () => {
+    const { profiles } = setup();
+    await expect(profiles.readJournal(0n, 0)).rejects.toThrow(RangeError);
+    await expect(profiles.readJournal(0n, -1)).rejects.toThrow(RangeError);
+    await expect(profiles.readJournal(0n, 1.5)).rejects.toThrow(RangeError);
+    await expect(profiles.readJournal(-1n, 10)).rejects.toThrow(RangeError);
+    await expect(profiles.readJournal(2n ** 63n, 10)).rejects.toThrow(RangeError);
+    expect(await profiles.readJournal(2n ** 63n - 1n, 10)).toEqual([]);
+    await expect(profiles.readJournal(0 as unknown as bigint, 10)).rejects.toThrow('afterClock must be a bigint');
+  });
+});
+
+describe('store errors', () => {
+  it('passes through an etchd error from another copy of etchd-base instead of wrapping it as StoreError', async () => {
+    const { store } = setup();
+    const foreign = new Error('built by another copy');
+    Object.defineProperty(foreign, Symbol.for('etchd-base.error'), { value: ['MalformedCommitError', 'EtchdError'] });
+    const profiles = createNounService({ store: { ...store, commit: () => Promise.reject(foreign) }, resource: profile });
+    await expect(as('alice', () => profiles.create(alice))).rejects.toBe(foreign);
   });
 });

@@ -1,4 +1,5 @@
 import { canonicalJson, jsonEqual, sha256Hex } from './canonical.ts';
+import { journalReadProblem, limitProblem } from './commit.ts';
 import { type WriteContext, writeContext } from './context.ts';
 import {
   EtchdError,
@@ -13,6 +14,7 @@ import {
   VersionConflictError,
 } from './errors.ts';
 import type { ResourceDefinition } from './resource.ts';
+import { identifierProblem, jsonTextProblem, textProblem } from './storable.ts';
 import { activeTraceId, inSpan, instruments } from './telemetry.ts';
 import type {
   Commit,
@@ -30,6 +32,11 @@ export const UPDATED = 'UPDATED';
 export const DELETED = 'DELETED';
 
 export type CreateOptions<A extends string> = {
+  /**
+   * Generated as a UUIDv7 when left out. An id is never reused, even after a delete, so creating one that
+   * is taken throws VersionConflictError.
+   */
+  id?: string;
   /** null and undefined both mean no key, so a missing header can be passed straight through. */
   idempotencyKey?: string | null;
   action?: A;
@@ -77,9 +84,19 @@ export interface NounService<T, A extends string = string> {
    * order first asked for; missing and deleted ids are left out.
    */
   getMany(ids: readonly string[]): Promise<StoredResource<T>[]>;
-  listByOwner(ownerId: string, page?: { after?: string; limit?: number }): Promise<Page<T>>;
+  /**
+   * `next` is an opaque cursor for `after`; an `after` that could never be one throws ValidationError.
+   * 'all' loads everything the owner has into memory at once, so only use it where that is bounded.
+   * A bad limit throws RangeError (500); an endpoint forwarding user input checks it with limitProblem first.
+   */
+  listByOwner(ownerId: string, page: { after?: string; limit: number | 'all' }): Promise<Page<T>>;
   /** Records writes synchronously, then applies them as one atomic commit. Returns each resource in write order. */
   commit(record: (tx: Transaction<T, A>) => void): Promise<StoredResource<T>[]>;
+  /**
+   * A bad afterClock or limit throws RangeError, which httpStatusOf maps to 500: it is a bug in the
+   * caller. An endpoint that forwards user input checks it with journalReadProblem first and answers
+   * 400, as createJournalHandler does.
+   */
   readJournal(afterClock: bigint, limit: number): Promise<JournalEntry<T>[]>;
   maxClock(): Promise<bigint>;
 }
@@ -94,6 +111,7 @@ export type NounServiceOptions<T, A extends string> = {
 
 type CreateOp<T> = {
   kind: 'create';
+  id: string | undefined;
   body: T;
   action: string;
   idempotency?: { key: string; requestHash: string };
@@ -129,20 +147,20 @@ const isThenable = (value: unknown): value is PromiseLike<unknown> =>
 function requireContext(): WriteContext {
   const context = writeContext.current();
   if (context === undefined) throw new MissingWriteContextError();
+  const { actor, impersonatedBy, correlationId } = context;
+  const problem = actor === '' ? 'must not be empty' : textProblem(actor);
+  if (problem !== undefined) throw new TypeError(`writeContext actor ${problem}`);
+  for (const [name, value] of Object.entries({ impersonatedBy, correlationId })) {
+    const invalid = value === undefined ? undefined : textProblem(value);
+    if (invalid !== undefined) throw new TypeError(`writeContext ${name} ${invalid}`);
+  }
   return context;
 }
 
 function idempotencyKeyOf(received: unknown): string | undefined {
   if (received === undefined || received === null) return undefined;
-  // A NUL or a lone surrogate would reach the store as a different key, or as none it can hold.
-  const storable =
-    typeof received === 'string' &&
-    received.length >= 1 &&
-    received.length <= 255 &&
-    received.isWellFormed() &&
-    !received.includes('\0');
-  if (!storable) throw new InvalidIdempotencyKeyError(received);
-  return received;
+  if (identifierProblem(received) !== undefined) throw new InvalidIdempotencyKeyError(received);
+  return received as string;
 }
 
 // Number(undefined) and Number('') land here too, so a request without If-Match gets a 428.
@@ -150,6 +168,21 @@ function requireVersion(expectedVersion: number): void {
   if (!Number.isInteger(expectedVersion) || expectedVersion < 1) {
     throw new PreconditionRequiredError(expectedVersion);
   }
+}
+
+// No stored id can hold such text, so a lookup finds nothing instead of reaching a backend that fails on it.
+const canExist = (id: string): boolean => textProblem(id) === undefined;
+
+/**
+ * The document as every store will return it. Without this a write would hand back, and the memory
+ * store would keep, values such as Dates that turn into strings once a SQL store has held them.
+ */
+function asStored<T>(body: T): T {
+  const json = JSON.stringify(body) as string | undefined;
+  if (json === undefined) throw new ValidationError([{ message: 'The resource must be a JSON value' }]);
+  const problem = jsonTextProblem(json);
+  if (problem !== undefined) throw new ValidationError([{ message: `Text ${problem.message}`, path: problem.path }]);
+  return JSON.parse(json) as T;
 }
 
 export function createNounService<T, A extends string>(
@@ -185,10 +218,17 @@ export function createNounService<T, A extends string>(
   }
 
   async function validate(body: unknown): Promise<T> {
-    if (definition.schema === undefined) return body as T;
+    if (definition.schema === undefined) return asStored(body as T);
     const result = await definition.schema['~standard'].validate(body);
     if (result.issues !== undefined) throw new ValidationError(result.issues);
-    return result.value;
+    return asStored(result.value);
+  }
+
+  function ownerOf(body: T): string {
+    const ownerId = definition.ownerId(body);
+    const problem = identifierProblem(ownerId);
+    if (problem !== undefined) throw new ValidationError([{ message: `The owner id ${problem}` }]);
+    return ownerId;
   }
 
   const visibleTo = (stored: StoredResource | undefined | null, ownerId: string) =>
@@ -206,7 +246,7 @@ export function createNounService<T, A extends string>(
     ops: readonly Op<T>[],
     context: WriteContext,
   ): Promise<{ commit: Commit; outcomes: Outcome<T>[] }> {
-    const targets = [...new Set(ops.flatMap((op) => (op.kind === 'create' ? [] : [op.id])))];
+    const targets = [...new Set(ops.flatMap((op) => (op.kind === 'create' || !canExist(op.id) ? [] : [op.id])))];
     const loaded =
       targets.length === 0
         ? []
@@ -246,8 +286,10 @@ export function createNounService<T, A extends string>(
     for (const op of ops) {
       if (op.kind === 'create') {
         const body = await validate(op.body);
-        const id = uuidv7(Date.parse(at));
-        const ownerId = definition.ownerId(body);
+        const id = op.id ?? uuidv7(Date.parse(at));
+        const taken = working.get(id) ?? current.get(id);
+        if (taken !== undefined) throw conflict(id, null, taken.version);
+        const ownerId = ownerOf(body);
         expected.set(id, null);
         if (op.idempotency !== undefined) idempotency = { ...op.idempotency, id, ownerId };
         write(
@@ -293,7 +335,7 @@ export function createNounService<T, A extends string>(
         outcomes.push({ unchanged: structuredClone(existing) });
         continue;
       }
-      write({ ...base, ownerId: definition.ownerId(body), deleted: false, action: op.action, resource: body });
+      write({ ...base, ownerId: ownerOf(body), deleted: false, action: op.action, resource: body });
     }
 
     const resources = [...expected]
@@ -338,6 +380,12 @@ export function createNounService<T, A extends string>(
       }
 
       const sent = commit.resources.find((write) => write.id === found.id);
+      // Two copies of one keyed create that names its id collide on the id before the key.
+      if (commit.idempotency !== undefined && sent?.expectedVersion === null) {
+        const { key, requestHash } = commit.idempotency;
+        const record = await fromStore('getIdempotency', () => store.getIdempotency(key));
+        if (record !== null) return [await replay(record, requestHash)];
+      }
       const touching = ops.filter((op) => op.kind !== 'create' && op.id === found.id);
       const retryable =
         attempt < maxRetries &&
@@ -351,7 +399,10 @@ export function createNounService<T, A extends string>(
   }
 
   function createOp(body: T, options: Omit<CreateOptions<A>, 'idempotencyKey'>): CreateOp<T> {
-    return { kind: 'create', body, action: action(options.action, createActions, CREATED) };
+    const { id } = options;
+    const problem = id === undefined ? undefined : identifierProblem(id);
+    if (problem !== undefined) throw new ValidationError([{ message: `The id ${problem}` }]);
+    return { kind: 'create', id, body, action: action(options.action, createActions, CREATED) };
   }
 
   function updateOp(ownerId: string, id: string, options: UpdateOptions<T, A>): UpdateOp<T> {
@@ -381,7 +432,7 @@ export function createNounService<T, A extends string>(
       const key = idempotencyKeyOf(options.idempotencyKey);
       if (key === undefined) return (await run([op], context))[0]!;
 
-      const requestHash = await sha256Hex(canonicalJson({ action: op.action, body }));
+      const requestHash = await sha256Hex(canonicalJson({ action: op.action, body, ...(op.id !== undefined && { id: op.id }) }));
       const recorded = await fromStore('getIdempotency', () => store.getIdempotency(key));
       if (recorded !== null) return replay(recorded, requestHash);
       return (await run([{ ...op, idempotency: { key, requestHash } }], context))[0]!;
@@ -396,17 +447,19 @@ export function createNounService<T, A extends string>(
     },
 
     async get(ownerId, id) {
+      if (!canExist(id)) return null;
       const stored = await fromStore('get', () => store.get(id));
       return stored !== null && visibleTo(stored, ownerId) ? (stored as StoredResource<T>) : null;
     },
 
     async getById(id) {
+      if (!canExist(id)) return null;
       const stored = await fromStore('get', () => store.get(id));
       return stored !== null && !stored.deleted ? (stored as StoredResource<T>) : null;
     },
 
     async getMany(ids) {
-      const unique = [...new Set(ids)];
+      const unique = [...new Set(ids)].filter(canExist);
       if (unique.length === 0) return [];
       const found = await fromStore('getMany', () => store.getMany(unique));
       const byId = new Map(found.map((stored) => [stored.id, stored]));
@@ -416,20 +469,22 @@ export function createNounService<T, A extends string>(
       });
     },
 
-    async listByOwner(ownerId, page = {}) {
+    async listByOwner(ownerId, page) {
       const { after, limit } = page;
-      if (limit !== undefined && (!Number.isInteger(limit) || limit < 1)) {
-        throw new RangeError(`limit must be a positive integer, got ${limit}`);
-      }
+      const problem = limit === 'all' ? undefined : limitProblem(limit);
+      if (problem !== undefined) throw new RangeError(`${problem}; pass 'all' to read every resource`);
+      const cursorProblem = after === undefined ? undefined : textProblem(after);
+      if (cursorProblem !== undefined) throw new ValidationError([{ message: `after ${cursorProblem}`, path: ['after'] }]);
+      if (!canExist(ownerId)) return { items: [], next: null };
       const rows = (
         await fromStore('listByOwner', () =>
           store.listByOwner(ownerId, {
             ...(after !== undefined && { after }),
-            ...(limit !== undefined && { limit: limit + 1 }),
+            ...(limit !== 'all' && { limit: limit + 1 }),
           }),
         )
       ) as StoredResource<T>[];
-      if (limit === undefined || rows.length <= limit) return { items: rows, next: null };
+      if (limit === 'all' || rows.length <= limit) return { items: rows, next: null };
       const items = rows.slice(0, limit);
       return { items, next: items.at(-1)!.id };
     },
@@ -457,6 +512,8 @@ export function createNounService<T, A extends string>(
     },
 
     async readJournal(afterClock, limit) {
+      const problem = journalReadProblem(afterClock, limit);
+      if (problem !== undefined) throw new RangeError(problem);
       return (await fromStore('readJournal', () => store.readJournal(afterClock, limit))) as JournalEntry<T>[];
     },
 

@@ -15,6 +15,13 @@ runStoreConformance({
     databases.push(db);
     return createSqliteStore(fromBunSqlite(db));
   },
+  createAtClock: async (lastClock) => {
+    const db = new Database(':memory:');
+    databases.push(db);
+    const store = await createSqliteStore(fromBunSqlite(db));
+    db.run(`insert into "Journal" values (${lastClock}, 'time', '{}', '{}')`);
+    return store;
+  },
 });
 
 it('preserves clocks beyond safe integers on Bun', async () => {
@@ -28,14 +35,14 @@ it('preserves clocks beyond safe integers on Bun', async () => {
       version: 1,
       deleted: false,
       action: 'CREATED',
-      createdAt: 'time',
-      updatedAt: 'time',
+      createdAt: '2026-01-02T03:04:05.678Z',
+      updatedAt: '2026-01-02T03:04:05.678Z',
       updatedBy: 'actor',
       resource: {},
     };
     const result = await store.commit({
       resources: [{ id: 'a', expectedVersion: null, next: resource }],
-      entries: [{ createdAt: 'time', resource, meta: { commitId: 'commit' } }],
+      entries: [{ createdAt: '2026-01-02T03:04:05.678Z', resource, meta: { commitId: 'commit' } }],
     });
     expect(result.ok && result.entries[0]!.clock).toBe(9007199254740994n);
     expect(await store.maxClock()).toBe(9007199254740994n);

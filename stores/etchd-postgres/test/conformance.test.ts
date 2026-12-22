@@ -25,7 +25,15 @@ async function freshStore() {
   return store;
 }
 
-runStoreConformance({ name: 'postgres store', create: freshStore, describe, it });
+async function storeAtClock(lastClock: bigint) {
+  const store = await freshStore();
+  await pool.query(`insert into "Journal" (clock, created_at, resource, meta) values ($1, now(), '{}', '{}')`, [
+    lastClock.toString(),
+  ]);
+  return store;
+}
+
+runStoreConformance({ name: 'postgres store', create: freshStore, createAtClock: storeAtClock, describe, it });
 
 describe('postgres schema', () => {
   it('is created when the store is created', async () => {

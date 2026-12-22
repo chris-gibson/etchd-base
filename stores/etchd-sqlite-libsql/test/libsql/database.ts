@@ -30,6 +30,15 @@ export function database() {
       await reset();
       return createSqliteStore(client);
     },
+    async storeAtClock(lastClock: bigint) {
+      await reset();
+      const store = await createSqliteStore(client);
+      await driver.execute({
+        sql: `insert into "Journal" values (cast(? as integer), 'time', '{}', '{}')`,
+        args: [lastClock.toString()],
+      });
+      return store;
+    },
     close() {
       driver.close();
       rmSync(dir, { recursive: true, force: true });

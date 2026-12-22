@@ -1,15 +1,28 @@
-import { compareIds } from './canonical.ts';
+import { compareIds, jsonClone } from './canonical.ts';
+import { assertClocksAvailable, assertValidCommit, MAX_CLOCK } from './commit.ts';
 import type { Commit, CommitResult, IdempotencyRecord, JournalEntry, Store, StoredResource } from './types.ts';
+
+export type MemoryStoreOptions = {
+  /**
+   * For tests that need a store near MAX_CLOCK: the journal starts with one placeholder entry at this
+   * clock, as a database seeded with a row there would, so maxClock and readJournal agree. 0 to MAX_CLOCK.
+   */
+  lastClock?: bigint;
+};
 
 /**
  * A store held in process memory, for tests and local development. Each commit runs
  * without awaiting, so it applies as one step and commit order is clock order.
  */
-export function createMemoryStore(): Store {
+export function createMemoryStore(options: MemoryStoreOptions = {}): Store {
   const resources = new Map<string, StoredResource>();
   const idempotency = new Map<string, IdempotencyRecord>();
   const journal: JournalEntry[] = [];
-  let clock = 0n;
+  let clock = options.lastClock ?? 0n;
+  if (clock < 0n || clock > MAX_CLOCK) throw new RangeError(`lastClock must be from 0 to ${MAX_CLOCK}, got ${clock}`);
+  if (clock > 0n) {
+    journal.push({ clock, createdAt: new Date(0).toISOString(), resource: {} as StoredResource, meta: { commitId: 'seed' } });
+  }
 
   function check(commit: Commit): CommitResult | undefined {
     for (const write of commit.resources) {
@@ -56,12 +69,14 @@ export function createMemoryStore(): Store {
     },
 
     async commit(commit) {
+      assertValidCommit(commit);
       const rejected = check(commit);
       if (rejected !== undefined) return rejected;
+      assertClocksAvailable(clock, commit.entries.length);
 
-      for (const write of commit.resources) resources.set(write.id, structuredClone(write.next));
+      for (const write of commit.resources) resources.set(write.id, jsonClone(write.next));
       if (commit.idempotency !== undefined) idempotency.set(commit.idempotency.key, { ...commit.idempotency });
-      const entries = commit.entries.map((entry) => ({ clock: ++clock, ...structuredClone(entry) }));
+      const entries = commit.entries.map((entry) => ({ clock: ++clock, ...jsonClone(entry) }));
       journal.push(...entries);
       return { ok: true, entries: structuredClone(entries) };
     },

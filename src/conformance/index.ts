@@ -1,4 +1,6 @@
 import { canonicalJson } from '../canonical.ts';
+import { MAX_CLOCK } from '../commit.ts';
+import { MalformedCommitError, StoreError } from '../errors.ts';
 import type { Commit, CommitResult, JournalEntry, Store, StoredResource, UnclockedJournalEntry } from '../types.ts';
 
 export type ConformanceOptions = {
@@ -7,6 +9,11 @@ export type ConformanceOptions = {
   describe: (name: string, fn: () => void) => void;
   it: (name: string, fn: () => Promise<void>) => void;
   name?: string;
+  /**
+   * Returns a store over an empty database whose journal already ends at `lastClock`. Lets the suite
+   * check that a commit running past MAX_CLOCK fails with StoreError; without it that check is skipped.
+   */
+  createAtClock?: (lastClock: bigint) => Store | Promise<Store>;
   /** Commits fired at once in the visible-prefix test. */
   concurrentCommits?: number;
 };
@@ -66,6 +73,19 @@ function same(actual: unknown, expected: unknown, what: string): void {
 function committed(result: CommitResult, what: string): JournalEntry[] {
   if (!result.ok) fail(`${what} was rejected with ${stable(result.conflict)}`);
   return result.entries;
+}
+
+async function rejectsAsMalformed(store: Store, commit: Commit, what: string): Promise<void> {
+  let thrown: unknown;
+  try {
+    await store.commit(commit);
+  } catch (error) {
+    thrown = error;
+  }
+  // instanceof matches by error code, so a subclass, or a store built against another copy of etchd-base, passes.
+  if (!(thrown instanceof MalformedCommitError)) {
+    fail(`${what} should throw MalformedCommitError, got ${thrown === undefined ? 'a result' : String(thrown)}`);
+  }
 }
 
 async function readAll(store: Store): Promise<JournalEntry[]> {
@@ -170,6 +190,127 @@ export function runStoreConformance(options: ConformanceOptions): void {
       same(await store.getIdempotency('once'), record, 'original idempotency record');
     });
 
+    it('reports a version conflict before an idempotency conflict', async () => {
+      const store = await create();
+      const record = { key: 'both', id: 'kept', ownerId: 'owner-a', requestHash: 'h' };
+      committed(await store.commit({ ...creating(resource('kept', 'owner-a')), idempotency: record }), 'the seed');
+
+      same(
+        await store.commit({ ...creating(resource('kept', 'owner-a')), idempotency: record }),
+        { ok: false, conflict: { kind: 'version', id: 'kept', actual: 1 } },
+        'a commit failing both checks',
+      );
+    });
+
+    it('reports one of the stale writes when several fail', async () => {
+      const store = await create();
+      committed(await store.commit(creating(resource('left', 'owner-a'), resource('right', 'owner-a'))), 'the seed');
+
+      const result = await store.commit({
+        resources: [
+          { id: 'right', expectedVersion: 5, next: resource('right', 'owner-a', 6) },
+          { id: 'left', expectedVersion: 5, next: resource('left', 'owner-a', 6) },
+        ],
+        entries: [entryFor(resource('right', 'owner-a', 6)), entryFor(resource('left', 'owner-a', 6))],
+      });
+      if (result.ok || result.conflict.kind !== 'version' || !['left', 'right'].includes(result.conflict.id)) {
+        fail(`a commit with two stale writes should report either one, got ${stable(result)}`);
+      }
+      same(result.conflict.actual, 1, 'actual version of the reported write');
+      same((await readAll(store)).length, 2, 'journal entries after the rejected commit');
+    });
+
+    it('rejects a malformed commit with MalformedCommitError and writes nothing', async () => {
+      const store = await create();
+      committed(await store.commit(creating(resource('existing', 'owner-a'))), 'the seed');
+      const fresh = resource('fresh', 'owner-a');
+      const key = { key: 'malformed', id: 'fresh', ownerId: 'owner-a', requestHash: 'h' };
+
+      await rejectsAsMalformed(store, { resources: [], entries: [] }, 'a commit with no entries');
+      await rejectsAsMalformed(
+        store,
+        { resources: [{ id: 'fresh', expectedVersion: null, next: fresh }], entries: [] },
+        'a resource write with no journal entry',
+      );
+      await rejectsAsMalformed(
+        store,
+        {
+          resources: [
+            { id: 'fresh', expectedVersion: null, next: fresh },
+            { id: 'fresh', expectedVersion: null, next: fresh },
+          ],
+          entries: [entryFor(fresh)],
+        },
+        'two writes to one resource',
+      );
+      await rejectsAsMalformed(
+        store,
+        { resources: [{ id: 'fresh', expectedVersion: null, next: resource('other', 'owner-a') }], entries: [entryFor(fresh)] },
+        'a write whose resource has another id',
+      );
+      await rejectsAsMalformed(
+        store,
+        { ...creating(fresh), entries: [entryFor(fresh), entryFor(resource('stray', 'owner-a'))] },
+        'a journal entry with no resource write',
+      );
+      await rejectsAsMalformed(store, { ...creating(fresh), idempotency: { ...key, id: 'elsewhere' } }, 'a key naming an unwritten resource');
+      await rejectsAsMalformed(
+        store,
+        { ...updating(resource('existing', 'owner-a'), resource('existing', 'owner-a', 2)), idempotency: { ...key, id: 'existing' } },
+        'a key naming a resource the commit updates',
+      );
+      await rejectsAsMalformed(store, { ...creating(fresh), idempotency: { ...key, ownerId: 'owner-b' } }, 'a key recording another owner');
+      await rejectsAsMalformed(
+        store,
+        { resources: [{ id: 'fresh', expectedVersion: 0, next: fresh }], entries: [entryFor(fresh)] },
+        'a write expecting version 0',
+      );
+      const fractional = resource('fresh', 'owner-a', 1.5);
+      await rejectsAsMalformed(
+        store,
+        { resources: [{ id: 'fresh', expectedVersion: 0.5, next: fractional }], entries: [entryFor(fractional)] },
+        'a write expecting a fractional version',
+      );
+      await rejectsAsMalformed(
+        store,
+        updating(resource('existing', 'owner-a', 5), resource('existing', 'owner-a', 3)),
+        'a write whose version does not follow its expected version',
+      );
+      await rejectsAsMalformed(
+        store,
+        { resources: [{ id: 'fresh', expectedVersion: null, next: fresh }], entries: [entryFor(resource('fresh', 'owner-b'))] },
+        'a last journal entry that differs from its write',
+      );
+
+      const bodies: [string, unknown][] = [
+        ['a NUL in the body', { nested: ['a\0b'] }],
+        ['a NUL in a body key', { 'a\0b': 1 }],
+        ['a lone surrogate in the body', { text: 'a\ud800b' }],
+        ['a body that is not JSON', { big: 1n }],
+      ];
+      for (const [what, body] of bodies) await rejectsAsMalformed(store, creating(resource('fresh', 'owner-a', 1, body)), what);
+      await rejectsAsMalformed(store, creating({ ...fresh, resource: undefined }), 'no body');
+      const fields: [string, Partial<StoredResource>][] = [
+        ['a NUL in the owner', { ownerId: 'a\0b' }],
+        ['an empty owner', { ownerId: '' }],
+        ['an owner too long to index', { ownerId: 'o'.repeat(256) }],
+        ['a lone surrogate in updatedBy', { updatedBy: '\udc00' }],
+        ['a time that is not ISO 8601 UTC with milliseconds', { updatedAt: '2026-03-04T05:06:07Z' }],
+      ];
+      for (const [what, change] of fields) await rejectsAsMalformed(store, creating({ ...fresh, ...change }), what);
+      await rejectsAsMalformed(
+        store,
+        { ...creating(fresh), entries: [{ ...entryFor(fresh), meta: { commitId: 'c', correlationId: 'a\0b' } }] },
+        'a NUL in the journal meta',
+      );
+      await rejectsAsMalformed(store, { ...creating(fresh), idempotency: { ...key, key: 'a\0b' } }, 'a NUL in the key');
+
+      same(await store.get('fresh'), null, 'resource from the malformed commits');
+      same((await store.get('existing'))?.version, 1, 'resource a malformed commit tried to update');
+      same((await readAll(store)).length, 1, 'journal entries after the malformed commits');
+      same(await store.getIdempotency('malformed'), null, 'idempotency record from the malformed commits');
+    });
+
     it('applies several journal entries for one resource write, in order', async () => {
       const store = await create();
       committed(await store.commit(creating(resource('chain', 'owner-a'))), 'the seed');
@@ -247,6 +388,31 @@ export function runStoreConformance(options: ConformanceOptions): void {
       same((await readAll(store)).slice(0, before.length), before, 'earlier entries after more commits');
     });
 
+    const { createAtClock } = options;
+    if (createAtClock !== undefined) {
+      it('fails a commit that would run past MAX_CLOCK with StoreError and writes nothing', async () => {
+        const store = await createAtClock(MAX_CLOCK - 1n);
+        same(await store.maxClock(), MAX_CLOCK - 1n, 'maxClock of a store created near the limit');
+
+        let thrown: unknown;
+        try {
+          await store.commit(creating(resource('first', 'owner-a'), resource('second', 'owner-a')));
+        } catch (error) {
+          thrown = error;
+        }
+        if (!(thrown instanceof StoreError)) {
+          fail(`a commit past MAX_CLOCK should throw StoreError, got ${thrown === undefined ? 'a result' : String(thrown)}`);
+        }
+        same(await store.get('first'), null, 'first resource from the commit past MAX_CLOCK');
+        same(await store.get('second'), null, 'second resource from the commit past MAX_CLOCK');
+        same(await store.maxClock(), MAX_CLOCK - 1n, 'maxClock after the commit past MAX_CLOCK');
+
+        const last = committed(await store.commit(creating(resource('last', 'owner-a'))), 'the commit ending at MAX_CLOCK');
+        same(last[0]!.clock, MAX_CLOCK, 'clock of the last commit');
+        same(await store.maxClock(), MAX_CLOCK, 'maxClock at the limit');
+      });
+    }
+
     it('reads by id, by ids and by owner', async () => {
       const store = await create();
       const ids = ['b', 'a', 'é', 'B', 'z', 'gone'];
@@ -282,6 +448,17 @@ export function runStoreConformance(options: ConformanceOptions): void {
         ['other', 'z'],
         'listByOwner of the new owner',
       );
+    });
+
+    it('keeps bodies as JSON', async () => {
+      const store = await create();
+      const body = { at: new Date(CREATED_AT), dropped: undefined, literal: '\\u0000 \\ud800' };
+      committed(await store.commit(creating(resource('json', 'owner-a', 1, body))), 'a body holding a Date');
+      for (const stored of [await store.get('json'), (await readAll(store))[0]!.resource]) {
+        const { at } = stored!.resource as { at: unknown };
+        if (typeof at !== 'string') fail(`a Date in a body should come back as a string, got ${typeof at}`);
+        same(stored!.resource, { at: CREATED_AT, literal: body.literal }, 'body');
+      }
     });
 
     it('round-trips large and unusual resources unchanged', async () => {

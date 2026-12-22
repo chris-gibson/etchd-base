@@ -93,15 +93,15 @@ describe('libSQL schema and batch behavior', () => {
       version: 1,
       deleted: false,
       action: 'CREATED',
-      createdAt: 'now',
-      updatedAt: 'now',
+      createdAt: '2026-01-02T03:04:05.678Z',
+      updatedAt: '2026-01-02T03:04:05.678Z',
       updatedBy: 'actor',
       resource: {},
     };
     await expect(
       store.commit({
         resources: [{ id: resource.id, expectedVersion: null, next: resource }],
-        entries: [{ createdAt: 'now', resource, meta: { commitId: 'large' } }],
+        entries: [{ createdAt: '2026-01-02T03:04:05.678Z', resource, meta: { commitId: 'large' } }],
       }),
     ).rejects.toBeInstanceOf(CommitTooLargeError);
     expect(sent).toBe(false);
@@ -119,23 +119,24 @@ describe('libSQL schema and batch behavior', () => {
     const store = await createSqliteStore({ ...db.client, maxBatchBytes: 3 * size }, { createSchema: false });
     const result = await store.commit({
       resources: [{ id: resource.id, expectedVersion: null, next: resource }],
-      entries: [{ createdAt: 'now', resource, meta: { commitId: 'quotes' } }],
+      entries: [{ createdAt: '2026-01-02T03:04:05.678Z', resource, meta: { commitId: 'quotes' } }],
     });
     expect(result.ok).toBe(true);
   });
   it('rethrows a constraint failure that is not a precondition', async () => {
     const store = await db.freshStore();
-    const resource = { ...sample('bad'), version: 1.5 };
+    await db.driver.execute(`create trigger refuse before insert on "Journal" begin select raise(abort, 'refused by trigger'); end`);
+    const resource = sample('bad');
     await expect(
       store.commit({
         resources: [{ id: resource.id, expectedVersion: null, next: resource }],
-        entries: [{ createdAt: 'now', resource, meta: { commitId: 'bad' } }],
+        entries: [{ createdAt: '2026-01-02T03:04:05.678Z', resource, meta: { commitId: 'bad' } }],
       }),
-    ).rejects.toThrow(/constraint|cannot store/i);
+    ).rejects.toThrow(/refused by trigger/);
     await expect(
       store.commit({
         resources: [{ id: resource.id, expectedVersion: null, next: resource }],
-        entries: [{ createdAt: 'now', resource, meta: { commitId: 'bad' } }],
+        entries: [{ createdAt: '2026-01-02T03:04:05.678Z', resource, meta: { commitId: 'bad' } }],
       }),
     ).rejects.not.toBeInstanceOf(BatchRejected);
     expect(await store.get('bad')).toBeNull();
@@ -166,7 +167,7 @@ describe('libSQL schema and batch behavior', () => {
     const next = { ...existing, version: 2, action: 'UPDATED' };
     const result = await store.commit({
       resources: [{ id: existing.id, expectedVersion: 1, next }],
-      entries: [{ createdAt: 'now', resource: next, meta: { commitId: 'raced' } }],
+      entries: [{ createdAt: '2026-01-02T03:04:05.678Z', resource: next, meta: { commitId: 'raced' } }],
     });
     expect(result.ok).toBe(true);
     expect(calls).toBe(2);
@@ -180,8 +181,8 @@ function sample(id: string): StoredResource {
     version: 1,
     deleted: false,
     action: 'CREATED',
-    createdAt: 'now',
-    updatedAt: 'now',
+    createdAt: '2026-01-02T03:04:05.678Z',
+    updatedAt: '2026-01-02T03:04:05.678Z',
     updatedBy: 'actor',
     resource: {},
   };

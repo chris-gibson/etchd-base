@@ -1,4 +1,5 @@
 import { SpanStatusCode } from '@opentelemetry/api';
+import { journalReadProblem, limitProblem, MAX_CLOCK } from './commit.ts';
 import { inSpan, instruments } from './telemetry.ts';
 import type { JournalEntry } from './types.ts';
 
@@ -15,7 +16,10 @@ export type JournalHandlerOptions = {
   /** Path prefix the endpoints are mounted under, such as '/internal'. */
   basePath?: string;
   defaultLimit?: number;
-  /** Larger requested limits are lowered to this. */
+  /**
+   * Larger requested limits are lowered to this. A positive integer: there is no unlimited setting, so
+   * one request can never pull the whole journal.
+   */
   maxLimit?: number;
 };
 
@@ -32,9 +36,10 @@ const json = (status: number, body: unknown, headers: Record<string, string> = {
   });
 
 const DIGITS = /^\d+$/;
+const MAX_CLOCK_DIGITS = MAX_CLOCK.toString().length;
 
 /**
- * Serves GET <basePath>/maxClock and GET <basePath>/v1/journal?clock=<c>&limit=<n>,
+ * Serves GET <basePath>/v1/maxClock and GET <basePath>/v1/journal?clock=<c>&limit=<n>,
  * where clock is exclusive and defaults to 0.
  */
 export function createJournalHandler(
@@ -44,18 +49,29 @@ export function createJournalHandler(
   const basePath = (options.basePath ?? '').replace(/\/+$/, '');
   const defaultLimit = options.defaultLimit ?? 100;
   const maxLimit = options.maxLimit ?? 1000;
-  const maxClockPath = `${basePath}/maxClock`;
+  for (const [name, value] of [['defaultLimit', defaultLimit], ['maxLimit', maxLimit]] as const) {
+    const problem = limitProblem(value);
+    if (problem !== undefined) throw new RangeError(`${name}: ${problem}`);
+  }
+  const maxClockPath = `${basePath}/${JOURNAL_PROTOCOL_VERSION}/maxClock`;
   const journalPath = `${basePath}/${JOURNAL_PROTOCOL_VERSION}/journal`;
 
   async function serveJournal(url: URL): Promise<Response> {
     const clockParam = url.searchParams.get('clock') ?? '0';
     const limitParam = url.searchParams.get('limit');
-    if (!DIGITS.test(clockParam)) return json(400, { error: 'clock must be a non-negative integer' });
+    // Length first, so a huge digit string is turned away before BigInt parses it.
+    const significant = clockParam.replace(/^0+(?=\d)/, '');
+    if (!DIGITS.test(clockParam) || significant.length > MAX_CLOCK_DIGITS) {
+      return json(400, { error: `clock must be an integer from 0 to ${MAX_CLOCK}` });
+    }
     if (limitParam !== null && (!DIGITS.test(limitParam) || Number(limitParam) < 1)) {
       return json(400, { error: 'limit must be a positive integer' });
     }
+    const clock = BigInt(significant);
     const limit = Math.min(limitParam === null ? defaultLimit : Number(limitParam), maxLimit);
-    const entries = await source.readJournal(BigInt(clockParam), limit);
+    const problem = journalReadProblem(clock, limit);
+    if (problem !== undefined) return json(400, { error: problem });
+    const entries = await source.readJournal(clock, limit);
     instruments().journalEntriesServed.add(entries.length);
     return json(200, { entries: entries.map(serializeJournalEntry) });
   }

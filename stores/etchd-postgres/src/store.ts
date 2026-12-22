@@ -5,7 +5,8 @@ import {
   type IdempotencyConflict,
   type JournalEntry,
   type Store,
-  StoreError,
+  assertClocksAvailable,
+  assertValidCommit,
   type StoredResource,
   type VersionConflict,
 } from 'etchd-base';
@@ -110,10 +111,7 @@ async function applyResources(tx: SqlQueryable, commit: Commit): Promise<void> {
 async function recordIdempotency(tx: SqlQueryable, commit: Commit): Promise<void> {
   const keyed = commit.idempotency;
   if (keyed === undefined) return;
-  const entry = commit.entries.find((candidate) => candidate.resource.id === keyed.id);
-  if (entry === undefined) {
-    throw new StoreError(`Idempotency key ${keyed.key} names resource ${keyed.id}, which the commit does not write`);
-  }
+  const entry = commit.entries.find((candidate) => candidate.resource.id === keyed.id)!;
   const inserted = await tx.query(
     `insert into "IdempotentResources" (idempotency_key, resource_id, owner_id, request_hash, created_at)
      values ($1, $2, $3, $4, $5)
@@ -132,7 +130,9 @@ async function recordIdempotency(tx: SqlQueryable, commit: Commit): Promise<void
 async function appendJournal(tx: SqlQueryable, commit: Commit): Promise<JournalEntry[]> {
   await tx.query(`select pg_advisory_xact_lock(${CLOCK_LOCK})`);
   const [row] = await tx.query('select coalesce(max(clock), 0)::text as clock from "Journal"');
-  const first = BigInt(String(row!.clock)) + 1n;
+  const last = BigInt(String(row!.clock));
+  assertClocksAvailable(last, commit.entries.length);
+  const first = last + 1n;
   const entries = commit.entries.map((entry, i) => ({ clock: first + BigInt(i), ...entry }));
 
   for (let start = 0; start < entries.length; start += JOURNAL_ROWS_PER_INSERT) {
@@ -203,7 +203,7 @@ export async function createPostgresStore(client: SqlClient, options: PostgresSt
     },
 
     async commit(commit): Promise<CommitResult> {
-      if (commit.entries.length === 0) throw new StoreError('A commit needs at least one journal entry');
+      assertValidCommit(commit);
       try {
         const entries = await client.transaction(async (tx) => {
           await applyResources(tx, commit);

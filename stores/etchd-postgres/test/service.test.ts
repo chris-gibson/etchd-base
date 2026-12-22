@@ -1,6 +1,13 @@
 import pg from 'pg';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, inject } from 'vitest';
-import { createJournalHandler, createNounService, defineResource, type NounService, writeContext } from 'etchd-base';
+import {
+  createJournalHandler,
+  createNounService,
+  defineResource,
+  type NounService,
+  StoreError,
+  writeContext,
+} from 'etchd-base';
 import { fromPg } from '../src/client.ts';
 import { createPostgresStore } from '../src/store.ts';
 
@@ -97,5 +104,15 @@ describe('a noun service on Postgres', () => {
     `);
     expect(rows[0]).toEqual({ resources: 1, journal: 1, keys: 1 });
     expect(await store.maxClock()).toBe(1n);
+  });
+  it('fails with StoreError, writing nothing, when the journal runs out of clocks', async () => {
+    await pool.query(
+      `insert into "Journal" (clock, created_at, resource, meta) values (9223372036854775807, now(), '{}', '{}')`,
+    );
+    const body = { identityId: 'alice', email: 'alice@example.com' };
+    await expect(as('alice', () => profiles.create(body))).rejects.toThrow(StoreError);
+    await expect(as('alice', () => profiles.create(body))).rejects.toThrow('run out of clocks');
+    const [row] = (await pool.query('select count(*)::int as n from "Resources"')).rows;
+    expect(row.n).toBe(0);
   });
 });

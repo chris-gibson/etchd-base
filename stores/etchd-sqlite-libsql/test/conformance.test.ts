@@ -15,4 +15,11 @@ runStoreConformance({
     databases.push(db);
     return createSqliteStore(fromNodeSqlite(db));
   },
+  createAtClock: async (lastClock) => {
+    const db = new DatabaseSync(':memory:');
+    databases.push(db);
+    const store = await createSqliteStore(fromNodeSqlite(db));
+    db.exec(`insert into "Journal" values (${lastClock}, 'time', '{}', '{}')`);
+    return store;
+  },
 });
